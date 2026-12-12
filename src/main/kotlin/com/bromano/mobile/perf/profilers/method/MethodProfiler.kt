@@ -5,8 +5,12 @@ import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
 import com.bromano.mobile.perf.utils.shellQuote
 import com.github.ajalt.clikt.core.PrintMessage
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+private const val TRACE_END = "\n*end\n"
 
 /**
  * Collects an Android Runtime streaming method trace for a running or cold-started app.
@@ -43,28 +47,25 @@ class MethodProfiler(
                 adb.shellResult("am profile stop $target")
             }
             waitForTraceFlush(trace)
-            adb.pullCapture(trace, output)
+            adb.pullCapture(trace, output) { file ->
+                Files.newInputStream(file).use { input ->
+                    input.skipNBytes(Files.size(file) - TRACE_END.length)
+                    check(input.readNBytes(TRACE_END.length).contentEquals(TRACE_END.toByteArray())) {
+                        "Missing ART summary at the end of the downloaded method trace"
+                    }
+                }
+            }
         } finally {
             adb.shellResult("rm -f $trace", check = false)
         }
     }
 
     private fun waitForTraceFlush(path: String) {
-        val deadline = System.currentTimeMillis() + flushTimeoutMs
-        var previousSize = -1L
-        var stablePolls = 0
-        while (System.currentTimeMillis() < deadline) {
-            val size =
-                adb
-                    .shellResult("stat -c %s $path", check = false)
-                    .stdout
-                    .trim()
-                    .toLongOrNull() ?: -1L
-            stablePolls = if (size > 0 && size == previousSize) stablePolls + 1 else 0
-            if (stablePolls >= 4) {
-                return
-            }
-            previousSize = size
+        // ART can pause between record batches. The streaming summary is its final write.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(flushTimeoutMs)
+        while (System.nanoTime() < deadline) {
+            val tail = adb.shellResult("tail -c ${TRACE_END.length} $path", check = false)
+            if (tail.exitCode == 0 && tail.stdout == TRACE_END) return
             Thread.sleep(flushPollMs)
         }
         throw PrintMessage("Method trace did not finish writing within ${flushTimeoutMs}ms: $path", printError = true, statusCode = 1)

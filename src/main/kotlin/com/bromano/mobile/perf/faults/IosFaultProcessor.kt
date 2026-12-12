@@ -59,10 +59,11 @@ internal class IosFaultProcessor {
 
     private val minorOperations = setOf("Page Cache Hit", "Zero Fill", "Copy On Write", "Decompress Memory")
     private val majorOperations = setOf("File Backed Page In")
-    private val genericEntryPoints = setOf("_start", "start", "main", "NSExtensionMain", "UIApplicationMain")
-    private val genericPrefixes = listOf("__llvm_profile_", "<deduplicated", "<redacted", "<unknown")
 
-    fun process(output: Path) {
+    fun process(
+        output: Path,
+        localApp: Path? = null,
+    ) {
         val metadataPath = output.resolve("capture_metadata.json")
         require(Files.isRegularFile(metadataPath)) { "Missing iOS capture metadata: $metadataPath" }
         val metadata = Json.readMap(metadataPath)
@@ -73,7 +74,7 @@ internal class IosFaultProcessor {
         require(Files.size(vmPath) >= 100) { "The trace exported no Virtual Memory rows" }
         val targetPid = (metadata["target_pid"] as Number).toLong()
         val appBinaryName = metadata["app_binary_name"].toString()
-        val explicitBundleRoot = metadata["app_bundle_root"]?.toString().orEmpty()
+        val explicitBundleRoot = normalizePosix(metadata["app_bundle_root"]?.toString().orEmpty())
         val analysisWindowMs = (metadata["settle_seconds"] as Number).toDouble() * 1_000.0
         val parsed =
             parse(vmPath, targetPid).filter { event ->
@@ -82,19 +83,32 @@ internal class IosFaultProcessor {
             }
         require(parsed.isNotEmpty()) { "No supported Virtual Memory fault rows were found for PID $targetPid" }
         val sorted = parsed.sortedWith(compareBy<Event> { it.timestamp }.thenBy { it.sourceIndex })
-        val first = sorted.first().timestamp
-        val events = sorted.filter { it.timestamp - first <= analysisWindowMs * 1_000_000.0 }
-        var bundleRoot = normalizePosix(explicitBundleRoot)
-        if (bundleRoot.isBlank()) {
-            bundleRoot = inferBundleRoot(events, appBinaryName)
-        }
-        val images = IosMachO.Resolver()
+        val start = if (metadata["target_kind"] == "simulator") simulatorAppStart(sorted, explicitBundleRoot) else 0
+        val first = sorted[start].timestamp
+        val events = sorted.subList(start, sorted.size).takeWhile { it.timestamp - first <= analysisWindowMs * 1_000_000.0 }
+        val pageSize =
+            events
+                .map { it.sizeBytes }
+                .filter { it == 4096L || it == 16384L }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                ?: error("No supported VM page size was recorded for PID $targetPid")
+        val binaries =
+            events
+                .asSequence()
+                .flatMap { it.tagged.frames }
+                .map { it.binary }
+                .toSet()
+        val bundleRoot = explicitBundleRoot.ifBlank { inferBundleRoot(binaries, appBinaryName) }
+        val images = IosMachO.Resolver(binaries, pageSize, bundleRoot, localApp)
         val rows =
             events.mapIndexed { index, event ->
                 eventRow(index + 1, event, first, appBinaryName, bundleRoot, images)
             }
         val majorRows = rows.filter { it["fault_class"] == "Major" }
-        val summaries = summarize(rows)
+        val summaries = summarize(majorRows, pageSize)
         Csv.write(output.resolve("page_fault_events.csv"), eventFields, rows)
         Csv.write(output.resolve("major_page_fault_events.csv"), eventFields, majorRows)
         Csv.write(output.resolve("major_page_fault_code_summary.csv"), summaryFields, summaries)
@@ -103,18 +117,12 @@ internal class IosFaultProcessor {
 
         val classCounts = rows.groupingBy { it["fault_class"].toString() }.eachCount().toSortedMap()
         val operationCounts = rows.groupingBy { it["operation"].toString() }.eachCount().toSortedMap()
-        val pageSize =
-            rows
-                .mapNotNull { (it["size_bytes"] as? Number)?.toLong()?.takeIf { size -> size > 0 } }
-                .groupingBy { it }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key
         val stats =
             mapOf(
                 "schema_version" to 1,
                 "target_pid" to targetPid,
                 "event_count" to rows.size,
+                "excluded_launcher_events" to start,
                 "class_counts" to classCounts,
                 "operation_counts" to operationCounts,
                 "capture_span_ms" to rows.last()["time_since_first_fault_ms"],
@@ -141,6 +149,23 @@ internal class IosFaultProcessor {
         metadata["processing_engine"] = "kotlin"
         metadata["processing_status"] = "complete"
         Json.write(metadataPath, metadata)
+    }
+
+    // Instruments can label the Simulator launcher's pre-exec faults with the app's PID and name.
+    // Keep its address space separate only when the launcher gives way to dyld on a new thread.
+    private fun simulatorAppStart(
+        events: List<Event>,
+        bundleRoot: String,
+    ): Int {
+        if (bundleRoot.isBlank()) return 0
+        val launcher = events.first().thread.tid ?: return 0
+        val start = events.indexOfFirst { it.thread.tid != launcher }
+        if (launcher <= 0 || start < 1 || (events[start].thread.tid ?: 0) <= 0) return 0
+        if (events[start].tagged.frames.none { it.binary.path == "/usr/lib/dyld" }) return 0
+        if (events.subList(start, events.size).any { it.thread.tid == launcher }) return 0
+        val prefix = events.subList(0, start).asSequence().flatMap { it.tagged.frames }
+        if (prefix.any { pathWithin(it.binary.path, bundleRoot) }) return 0
+        return if (prefix.any { it.binary.path.endsWith("/usr/libexec/xpcproxy_sim") }) start else 0
     }
 
     private fun parse(
@@ -204,7 +229,7 @@ internal class IosFaultProcessor {
             "binary" ->
                 IosMachO.Binary(
                     name = node.attributes["name"].orEmpty(),
-                    path = node.attributes["path"].orEmpty(),
+                    path = normalizePosix(node.attributes["path"].orEmpty()),
                     uuid = node.attributes["UUID"].orEmpty(),
                     arch = node.attributes["arch"].orEmpty(),
                     loadAddress = node.attributes["load-addr"].orEmpty(),
@@ -276,34 +301,16 @@ internal class IosFaultProcessor {
     }
 
     private fun inferBundleRoot(
-        events: List<Event>,
+        binaries: Set<IosMachO.Binary>,
         appBinaryName: String,
-    ): String {
-        val candidates =
-            events
-                .asSequence()
-                .flatMap { it.tagged.frames.asSequence() }
-                .map { it.binary }
-                .filter { it.name == appBinaryName && it.path.isNotBlank() }
-                .mapNotNull { binary ->
-                    val normalized = normalizePosix(binary.path)
-                    val marker = "/$appBinaryName.app/"
-                    val markerIndex = normalized.lastIndexOf(marker)
-                    when {
-                        markerIndex >= 0 && normalized == normalized.substring(0, markerIndex + marker.length - 1) + "/$appBinaryName" ->
-                            normalized.substring(0, markerIndex + marker.length - 1)
-
-                        normalized.substringAfterLast('/') == appBinaryName -> {
-                            val parent = normalized.substringBeforeLast('/')
-                            parent.takeIf { it.substringAfterLast('/').endsWith(".app") }
-                        }
-
-                        else -> null
-                    }
-                }.distinct()
-                .toList()
-        return candidates.singleOrNull().orEmpty()
-    }
+    ): String =
+        binaries
+            .filter { it.name == appBinaryName && it.path.endsWith("/$appBinaryName") }
+            .map { it.path.substringBeforeLast('/') }
+            .filter { it.endsWith(".app") }
+            .distinct()
+            .singleOrNull()
+            .orEmpty()
 
     private fun eventRow(
         eventIndex: Int,
@@ -318,7 +325,7 @@ internal class IosFaultProcessor {
         val symbolicated = frames.firstOrNull { it.name.isNotBlank() && !it.name.startsWith("0x") }
         val appFrame = frames.firstOrNull { appOwned(it.binary, event.processName, appBinaryName, bundleRoot) }
         val faultingName = faulting?.name?.ifBlank { faulting.address } ?: event.tagged.label
-        val read = images.resolve(event.address, frames.map { it.binary })
+        val read = images.resolve(event.address)
         return read +
             mapOf(
                 "read_file_is_bundle_owned" to pathWithin(read["read_file"]?.toString().orEmpty(), bundleRoot),
@@ -365,63 +372,24 @@ internal class IosFaultProcessor {
             )
     }
 
-    private fun summarize(rows: List<Map<String, Any?>>): List<Map<String, Any?>> {
-        val eligible =
-            rows.filter {
-                val frame = it["faulting_frame"].toString()
-                it["fault_class"] == "Major" &&
-                    it["faulting_binary_is_bundle_owned"] == true &&
-                    it["read_file_is_bundle_owned"] == true &&
-                    it["read_section_is_code"] == true &&
-                    frame.isNotBlank() &&
-                    !frame.startsWith("0x") &&
-                    frame !in genericEntryPoints &&
-                    genericPrefixes.none(frame::startsWith)
-            }
-        return eligible
-            .groupBy {
-                listOf(
-                    it["faulting_frame"],
-                    it["faulting_instruction"],
-                    it["faulting_binary"],
-                    it["faulting_binary_path"],
-                    it["faulting_source_path"],
-                    it["faulting_source_line"],
-                    it["first_symbolicated_frame"],
-                    it["first_symbolicated_binary"],
-                    it["first_app_frame"],
-                    it["first_app_binary"],
-                    it["first_app_source_path"],
-                    it["first_app_source_line"],
-                )
-            }.map { (key, events) ->
+    private fun summarize(
+        majorRows: List<Map<String, Any?>>,
+        pageSize: Long,
+    ): List<Map<String, Any?>> =
+        majorRows
+            .filter { it["read_file_is_bundle_owned"] == true && it["read_page_has_code"] == true }
+            .groupBy { it["read_file"] to (it["read_file_offset"] as Long) / pageSize }
+            .map { (key, events) ->
                 mapOf(
+                    "read_file" to key.first,
+                    "page_offset" to key.second * pageSize,
+                    "read_page_code_json" to events.first()["read_page_code_json"],
                     "major_fault_count" to events.size,
-                    "unique_addresses" to events.map { it["address"] }.distinct().size,
-                    "first_fault_ms" to events.minOf { (it["time_since_first_fault_ms"] as Number).toDouble() },
-                    "last_fault_ms" to events.maxOf { (it["time_since_first_fault_ms"] as Number).toDouble() },
-                    "total_fault_duration_ms" to events.sumOf { (it["duration_ns"] as Number).toLong() } / 1_000_000.0,
-                    "faulting_frame" to key[0],
-                    "faulting_instruction" to key[1],
-                    "faulting_binary" to key[2],
-                    "faulting_binary_path" to key[3],
-                    "faulting_source_path" to key[4],
-                    "faulting_source_line" to key[5],
-                    "first_symbolicated_frame" to key[6],
-                    "first_symbolicated_binary" to key[7],
-                    "first_app_frame" to key[8],
-                    "first_app_binary" to key[9],
-                    "first_app_source_path" to key[10],
-                    "first_app_source_line" to key[11],
-                    "example_address_hex" to events.first()["address_hex"],
-                    "example_stack" to events.first()["stack"],
+                    "first_fault_ms" to events.first()["time_since_first_fault_ms"],
+                    "last_fault_ms" to events.last()["time_since_first_fault_ms"],
+                    "total_fault_duration_ms" to events.sumOf { it["duration_ns"] as Long } / 1_000_000.0,
                 )
-            }.sortedWith(
-                compareByDescending<Map<String, Any?>> { (it["major_fault_count"] as Number).toInt() }
-                    .thenBy { (it["first_fault_ms"] as Number).toDouble() }
-                    .thenBy { it["faulting_frame"].toString() },
-            )
-    }
+            }
 
     private fun writeSqlite(output: Path) {
         val sqlite = Processes.run(listOf("sh", "-c", "command -v sqlite3"), check = false).stdout.trim()
@@ -451,19 +419,13 @@ internal class IosFaultProcessor {
             pathWithin(binary.path, bundleRoot)
         } else {
             binary.name in setOf(processName, appBinaryName) &&
-                (binary.path.isBlank() || normalizePosix(binary.path).substringAfterLast('/') == appBinaryName)
+                (binary.path.isBlank() || binary.path.substringAfterLast('/') == appBinaryName)
         }
 
     private fun pathWithin(
         path: String,
         root: String,
-    ): Boolean {
-        val normalizedPath = normalizePosix(path)
-        val normalizedRoot = normalizePosix(root)
-        return normalizedPath.isNotBlank() &&
-            normalizedRoot.isNotBlank() &&
-            (normalizedPath == normalizedRoot || normalizedPath.startsWith("$normalizedRoot/"))
-    }
+    ): Boolean = root.isNotBlank() && path.startsWith("$root/")
 
     private fun normalizePosix(value: String): String =
         value
@@ -494,7 +456,12 @@ internal class IosFaultProcessor {
             listOf(
                 "event_index",
                 "read_file",
+                "read_segment",
                 "read_section",
+                "read_page_has_code",
+                "read_code_json",
+                "read_page_code_json",
+                "read_page_code_count",
                 "read_file_offset",
                 "read_section_is_code",
                 "read_file_is_bundle_owned",
@@ -529,25 +496,13 @@ internal class IosFaultProcessor {
             )
         val summaryFields =
             listOf(
+                "read_file",
+                "page_offset",
+                "read_page_code_json",
                 "major_fault_count",
-                "unique_addresses",
                 "first_fault_ms",
                 "last_fault_ms",
                 "total_fault_duration_ms",
-                "faulting_frame",
-                "faulting_instruction",
-                "faulting_binary",
-                "faulting_binary_path",
-                "faulting_source_path",
-                "faulting_source_line",
-                "first_symbolicated_frame",
-                "first_symbolicated_binary",
-                "first_app_frame",
-                "first_app_binary",
-                "first_app_source_path",
-                "first_app_source_line",
-                "example_address_hex",
-                "example_stack",
             )
     }
 }

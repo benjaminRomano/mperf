@@ -13,5 +13,6 @@ shared/report.css
 shared/report.js
 shared/perfetto.js
 shared/model.js
+shared/layout.js
 shared/context.js
 shared/stacks.js

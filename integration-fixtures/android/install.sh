@@ -19,9 +19,8 @@ if [[ "${CI:-}" == true ]]; then
   trap 'rm -f "$log"' EXIT
   if ! "${assemble[@]}" 2>&1 | tee "$log"; then
     grep -Fq "Received status code 429" "$log" || exit 1
-    echo "::warning::Dependency repository rate limited the fixture build. Retrying once in 20 seconds."
-    sleep 20
-    "${assemble[@]}" --max-workers=2
+    echo "::warning::Dependency repository rate limited the fixture build. Retrying once with Google's Maven Central mirror."
+    "${assemble[@]}" --max-workers=2 -Pmperf.centralMirror
   fi
 else
   "${assemble[@]}"

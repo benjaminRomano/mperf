@@ -51,6 +51,14 @@ internal class IosFaultReport(
                         } ?: row["stack"].orEmpty().split(" ← ").filter(String::isNotBlank).map {
                             mapOf("label" to it, "file" to "", "kind" to "user", "app" to false, "unresolved" to true)
                         }
+                    val attribution =
+                        when {
+                            row["read_file"].isNullOrBlank() -> "No unique UUID-matched image"
+                            offset == null -> "In-memory section without file bytes"
+                            else -> "Mach-O UUID and load address"
+                        }
+                    val pageCode = row.names("read_page_code_json")
+                    val pageCodeCount = row["read_page_code_count"]?.toIntOrNull() ?: pageCode.size
                     val address = row.getValue("address_hex")
                     val numericAddress = address.removePrefix("0x").toULong(16)
                     val time = row.getValue("time_since_first_fault_ms").toDouble()
@@ -63,6 +71,14 @@ internal class IosFaultReport(
                         "addressPlot" to (numericAddress != ULong.MAX_VALUE),
                         "source" to source,
                         "offset" to offset,
+                        "segment" to row["read_segment"].orEmpty(),
+                        "section" to row["read_section"].orEmpty(),
+                        "isCode" to row.truth("read_section_is_code"),
+                        "pageHasCode" to row.truth("read_page_has_code"),
+                        "attribution" to attribution,
+                        "code" to row.names("read_code_json"),
+                        "pageCode" to pageCode,
+                        "pageCodeCount" to pageCodeCount,
                         "page" to offset?.div(pageSize),
                         "thread" to "${row["thread"].orEmpty().ifBlank { "unnamed" }} (${row["tid"].orEmpty().ifBlank { "?" }})",
                         "stack" to stack,
@@ -75,15 +91,11 @@ internal class IosFaultReport(
                                         ""
                                     },
                                 "section" to row["read_section"].orEmpty(),
-                                "Code layout evidence" to
-                                    if (orderingCandidate(row)) {
-                                        "Candidate to investigate: app code read by an app instruction"
-                                    } else {
-                                        "No candidate identified in this event"
-                                    },
+                                "Segment" to row["read_segment"].orEmpty(),
+                                "Named symbols on page" to pageCodeCount,
                                 "VM operation" to row["operation"],
                                 "Faulting instruction" to row["faulting_instruction"],
-                                "Faulting binary (not read source)" to row["faulting_binary_path"],
+                                "Executing binary" to row["faulting_binary_path"],
                                 "VM operation duration (µs)" to row.getValue("duration_ns").toLong() / 1000.0,
                             ),
                     )
@@ -126,9 +138,10 @@ internal class IosFaultReport(
             "notes" to listOf(
                 "Major denotes Instruments file-backed page-in operations; minor groups the other supported VM faults. These are analysis categories, not Darwin process counters.",
                 "Simulator events describe the macOS host, not physical iPhone storage. A stock physical device has no supported global page-cache flush.",
-                "Read-file and Mach-O attribution requires the fault address, recorded image load address, and UUID-matched local binary. Only images in that event’s stack are considered; other memory remains unattributed.",
+                "Each address is matched against UUID-verified Mach-O images observed in the target process during startup. Missing and overlapping images remain unattributed.",
                 "__TEXT,__text contains instructions. __DATA and __DATA_CONST contain data; other __TEXT sections can contain constants or metadata. Zero-fill sections have no file offset.",
-                "Layout candidates require an app-owned faulting binary and an app-owned instruction-bearing read section. An app caller alone is not evidence for code ordering.",
+                "Page symbols identify instruction symbols starting on that file page. Page-aligned events cannot identify which function was accessed. Stacks describe the executing code.",
+                "Pages outside the app bundle list up to ${IosMachO.SYSTEM_PAGE_SYMBOL_LIMIT} names and retain the full count.",
                 "Stack columns count faults, not time. Summed VM operation durations are not startup wall time.",
             ) + (metadata["capture_quality_warnings"] as? List<*>).orEmpty(),
             "provenance" to metadata,
@@ -137,12 +150,6 @@ internal class IosFaultReport(
 
     private fun Map<String, String>.truth(key: String): Boolean = this[key].equals("true", ignoreCase = true)
 
-    private fun orderingCandidate(row: Map<String, String>): Boolean {
-        val frame = row["faulting_frame"].orEmpty()
-        return row["fault_class"] == "Major" &&
-            listOf("faulting_binary_is_bundle_owned", "read_file_is_bundle_owned", "read_section_is_code").all { row.truth(it) } &&
-            frame.isNotBlank() &&
-            frame !in setOf("_start", "start", "main", "NSExtensionMain", "UIApplicationMain") &&
-            listOf("0x", "__llvm_profile_", "<deduplicated", "<redacted", "<unknown").none(frame::startsWith)
-    }
+    private fun Map<String, String>.names(key: String): List<String> =
+        this[key]?.takeIf(String::isNotBlank)?.let { Json.mapper.readValue(it, Array<String>::class.java).toList() }.orEmpty()
 }

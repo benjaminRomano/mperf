@@ -40,7 +40,7 @@ internal class DefaultIosFaultWorkflow(
         if (!request.skipCollect) {
             IosFaultCollector(engineRoot).collect(request)
         } else {
-            IosFaultProcessor().process(request.output)
+            IosFaultProcessor().process(request.output, request.app)
             IosFaultReport(engineRoot).build(request.output, request.output.resolve("report.html"))
         }
         return request.output.resolve("report.html")

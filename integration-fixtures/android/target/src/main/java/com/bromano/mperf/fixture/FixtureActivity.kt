@@ -26,6 +26,8 @@ class FixtureActivity : Activity() {
             trace("mperf.fixture.before-fully-drawn") { allocatePages() }
             label.text = "mperf profiling fixture ready"
             reportFullyDrawn()
+            // Signal the benchmark after this frame returns to the main looper.
+            label.post { label.contentDescription = "mperf fixture ready" }
             window.decorView.postDelayed({
                 trace("mperf.fixture.after-fully-drawn") { allocatePages() }
             }, 300)

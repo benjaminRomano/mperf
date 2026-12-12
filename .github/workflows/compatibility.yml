@@ -68,7 +68,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           ndk: ${{ env.ANDROID_NDK_VERSION }}
-          script: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" bash scripts/run-android-integration.sh emulator-5554 ${{ matrix.api }} ${{ matrix.page_size }} emulator faults
+          script: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" bash scripts/run-android-integration.sh emulator-5554 ${{ matrix.api }} ${{ matrix.page_size }} emulator compatibility
       - name: Preserve compatibility failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,7 +121,7 @@ jobs:
         run: |
           sdkmanager --install "ndk;$ANDROID_NDK_VERSION"
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
-          bash scripts/run-android-integration.sh "$ANDROID_SERIAL" "$EXPECTED_API" "$EXPECTED_PAGE_SIZE" physical faults
+          bash scripts/run-android-integration.sh "$ANDROID_SERIAL" "$EXPECTED_API" "$EXPECTED_PAGE_SIZE" physical compatibility
       - name: Preserve physical fixture failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

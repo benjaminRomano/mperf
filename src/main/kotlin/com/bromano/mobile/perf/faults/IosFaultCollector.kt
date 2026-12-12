@@ -203,7 +203,7 @@ internal class IosFaultCollector(
                 "published_output" to publishedOutput.toString(),
             )
         Json.write(staging.resolve("capture_metadata.json"), metadata)
-        IosFaultProcessor().process(staging)
+        IosFaultProcessor().process(staging, request.app)
         IosFaultReport(engineRoot).build(staging, staging.resolve("report.html"))
     }
 

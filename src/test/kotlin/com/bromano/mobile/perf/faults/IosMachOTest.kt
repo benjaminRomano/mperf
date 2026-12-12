@@ -36,19 +36,65 @@ class IosMachOTest {
     }
 
     @Test
-    fun `requires UUID and in-event load address and resolves actual read address`() {
+    fun `requires UUID and recorded load address and resolves actual read address`() {
         val file = output.resolve("Example")
         Files.write(file, machoFixture())
-        val resolver = IosMachO.Resolver()
         val binary = IosMachO.Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
-        val result = resolver.resolve(0x200000210UL, listOf(binary, binary))
+        val resolver = IosMachO.Resolver(listOf(binary, binary), 16384)
+        val result = resolver.resolve(0x200000210UL)
         assertEquals(file.toString(), result["read_file"])
         assertEquals(528L, result["read_file_offset"])
         assertEquals("__TEXT,__text", result["read_section"])
-        assertTrue(resolver.resolve(0x200000210UL, listOf(binary.copy(uuid = "wrong"))).isEmpty())
-        assertTrue(resolver.resolve(0x200000210UL, listOf(binary.copy(loadAddress = ""))).isEmpty())
-        assertTrue(resolver.resolve(0x300000210UL, listOf(binary)).isEmpty())
-        assertTrue(resolver.resolve(ULong.MAX_VALUE, listOf(binary)).isEmpty())
+        assertTrue(IosMachO.Resolver(listOf(binary.copy(uuid = "wrong")), 16384).resolve(0x200000210UL).isEmpty())
+        assertTrue(IosMachO.Resolver(listOf(binary.copy(loadAddress = "")), 16384).resolve(0x200000210UL).isEmpty())
+        val relative = Path.of("").toAbsolutePath().relativize(file)
+        assertTrue(IosMachO.Resolver(listOf(binary.copy(path = relative.toString())), 16384).resolve(0x200000210UL).isEmpty())
+        assertTrue(resolver.resolve(0x300000210UL).isEmpty())
+        assertTrue(resolver.resolve(ULong.MAX_VALUE).isEmpty())
+    }
+
+    @Test
+    fun `header and precise addresses distinguish functions from code sharing a page`() {
+        val file = Files.write(output.resolve("Startup.dylib"), machoFixture())
+        val binary = IosMachO.Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val resolver = IosMachO.Resolver(listOf(binary), 16384)
+        val header = resolver.resolve(0x200000000UL)
+        assertEquals(0L, header["read_file_offset"])
+        assertEquals("__TEXT", header["read_segment"])
+        assertEquals("", header["read_section"])
+        assertEquals(false, header["read_section_is_code"])
+        assertEquals(true, header["read_page_has_code"])
+        assertEquals("[]", header["read_code_json"])
+        assertEquals("""["_launch"]""", header["read_page_code_json"])
+        assertEquals("""["_launch"]""", resolver.resolve(0x200000210UL)["read_code_json"])
+        assertEquals("[]", resolver.resolve(0x200000214UL)["read_code_json"])
+        assertTrue(resolver.resolve(0x200000400UL).isEmpty())
+    }
+
+    @Test
+    fun `a stripped image retains code coverage and zero fill has no file bytes`() {
+        val data = machoFixture()
+        val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(16, 2)
+        b.putInt(20, 256)
+        b.putInt(272, 1)
+        val file = Files.write(output.resolve("Startup.dylib"), data)
+        val binary = IosMachO.Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val resolver = IosMachO.Resolver(listOf(binary), 16384)
+        val code = resolver.resolve(0x200000210UL)
+        assertEquals(true, code["read_section_is_code"])
+        assertEquals("[]", code["read_page_code_json"])
+        val zeroFill = resolver.resolve(0x200000290UL)
+        assertEquals(file.toString(), zeroFill["read_file"])
+        assertNull(zeroFill["read_file_offset"])
+        assertEquals(false, zeroFill["read_page_has_code"])
+    }
+
+    @Test
+    fun `rejects symbol records outside the slice`() {
+        val data = machoFixture()
+        ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(300, Int.MAX_VALUE)
+        assertNull(IosMachO.parse(data, "arm64"))
     }
 
     @Test
@@ -58,7 +104,7 @@ class IosMachOTest {
         Files.write(one, machoFixture())
         Files.write(two, machoFixture())
         val binaries = listOf(one, two).map { IosMachO.Binary("Example", it.toString(), TEST_UUID, "arm64", "0x200000000") }
-        assertTrue(IosMachO.Resolver().resolve(0x200000210UL, binaries).isEmpty())
+        assertTrue(IosMachO.Resolver(binaries, 16384).resolve(0x200000210UL).isEmpty())
     }
 
     @Test
@@ -72,14 +118,9 @@ class IosMachOTest {
         b.putInt(16, 512)
         b.putInt(20, thin.size)
         thin.copyInto(fat, 512)
-        assertEquals(
-            1024L,
-            IosMachO
-                .parse(fat, "arm64")!!
-                .sections
-                .first()
-                .offset,
-        )
+        val image = IosMachO.parse(fat, "arm64")!!
+        assertEquals(1024L, image.sections.first().offset)
+        assertEquals(listOf("_launch"), image.code[1040L])
         b.putInt(4, 2)
         b.putInt(28, 0x100000c)
         assertNull(IosMachO.parse(fat, "arm64"))
@@ -93,8 +134,8 @@ class IosMachOTest {
             val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             b.putInt(0, 0xfeedfacf.toInt())
             b.putInt(4, 0x100000c)
-            b.putInt(16, 2)
-            b.putInt(20, 256)
+            b.putInt(16, 3)
+            b.putInt(20, 280)
             b.putInt(32, 0x1b)
             b.putInt(36, 24)
             val uuid = UUID.fromString(TEST_UUID)
@@ -126,6 +167,22 @@ class IosMachOTest {
                 b.putLong(s + 40, 128)
                 b.putInt(s + 48, 512 + index * 128)
                 b.putInt(s + 64, if (index == 0) 0x80000400.toInt() else 0)
+            }
+            b.putInt(288, 2) // LC_SYMTAB
+            b.putInt(292, 24)
+            b.putInt(296, 800)
+            b.putInt(300, 3)
+            b.putInt(304, 848)
+            b.putInt(308, 40)
+            name(849, "_launch")
+            name(857, "_constant")
+            name(867, "_debug")
+            listOf(1, 9, 19).forEachIndexed { index, string ->
+                val entry = 800 + index * 16
+                b.putInt(entry, string)
+                b.put(entry + 4, if (index == 2) 0xee.toByte() else 0x0f)
+                b.put(entry + 5, if (index == 1) 2 else 1)
+                b.putLong(entry + 8, if (index == 1) 0x100000290 else 0x100000210)
             }
             return bytes
         }
