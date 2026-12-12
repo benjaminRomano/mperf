@@ -72,6 +72,59 @@ class IosFaultProcessorTest {
     }
 
     @Test
+    fun `exclude the Simulator launcher address space only when its thread hands off to dyld`() {
+        val app = Files.createDirectory(output.resolve("App.app"))
+        val oldImage = Files.write(output.resolve("dyld_sim"), IosMachOTest.machoFixture())
+        val library = Files.write(app.resolve("Startup.dylib"), IosMachOTest.machoFixture())
+        Json.write(
+            output.resolve("capture_metadata.json"),
+            mapOf(
+                "schema_version" to 1,
+                "target_kind" to "simulator",
+                "target_pid" to 42,
+                "app_binary_name" to "App",
+                "app_bundle_root" to app.toString(),
+                "settle_seconds" to 1.0,
+            ),
+        )
+
+        fun row(
+            time: Int,
+            tid: Int,
+            path: String,
+            image: Path,
+        ) = """
+            <row><start-time>$time</start-time><duration>10</duration><vm-op fmt="File Backed Page In"/>
+              <address>8589935248</address><size-in-bytes>16384</size-in-bytes>
+              <thread><tid>$tid</tid></thread><process fmt="App (42)"><pid>42</pid></process>
+              <tagged-backtrace>
+                <frame><binary path="$path"/></frame>
+                <frame><binary path="$image" UUID="${IosMachOTest.TEST_UUID}" arch="arm64" load-addr="0x200000000"/></frame>
+              </tagged-backtrace>
+            </row>
+            """.trimIndent()
+
+        val launch = row(1, 7, "/runtime/usr/libexec/xpcproxy_sim", oldImage)
+        val target = row(100, 8, "/usr/lib/dyld", library)
+        val xml = output.resolve("virtual-memory.xml")
+        Files.writeString(xml, "<node>$launch$target</node>")
+        IosFaultProcessor().process(output)
+        val first = Csv.read(output.resolve("page_fault_events.csv")).single()
+        assertEquals("0.0", first["time_since_first_fault_ms"])
+        assertEquals(library.toString(), first["read_file"])
+        assertEquals("__TEXT,__const", first["read_section"])
+        assertEquals("[]", first["read_code_json"])
+        assertEquals(1, Json.readMap(output.resolve("page_fault_stats.json"))["excluded_launcher_events"])
+
+        val concurrent = row(200, 7, "/usr/lib/dyld", oldImage)
+        Files.writeString(xml, "<node>$launch$target$concurrent</node>")
+        IosFaultProcessor().process(output)
+        val rows = Csv.read(output.resolve("page_fault_events.csv"))
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it["read_file"].isNullOrBlank() })
+    }
+
+    @Test
     fun `filters exact pid and recommends only bundle-owned faulting binaries`() {
         Json.write(
             output.resolve("capture_metadata.json"),
