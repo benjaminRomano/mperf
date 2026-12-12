@@ -256,7 +256,7 @@ open class ShellExecutor : Shell {
         while (choice <= 0 || choice > choices.size) {
             println(choices.mapIndexed { i, item -> "[${i + 1}] $item" }.joinToString("\n"))
             print(prompt ?: "Select a choice: ")
-            choice = readlnOrNull()?.toIntOrNull() ?: -1
+            choice = (readlnOrNull() ?: return null).toIntOrNull() ?: -1
         }
 
         return choices[choice - 1]
