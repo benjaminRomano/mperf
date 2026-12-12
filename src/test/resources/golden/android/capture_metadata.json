@@ -1,0 +1,6 @@
+{
+  "schema_version": 5, "capture_status": "collected",
+  "package": "test.app", "pid": 42, "abi": "arm64-v8a", "page_size": 4096,
+  "collector_return_code": 0, "collector_lost": 0, "collector_throttled": 0,
+  "collector_integrity_errors": 0, "collector_callchain_overflow": 0
+}

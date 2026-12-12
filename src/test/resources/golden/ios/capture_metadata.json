@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "target_kind": "simulator", "target_pid": 42,
+  "app_binary_name": "Example", "app_bundle_root": "/apps/Example.app",
+  "bundle_id": "test.app", "settle_seconds": 1.0
+}
