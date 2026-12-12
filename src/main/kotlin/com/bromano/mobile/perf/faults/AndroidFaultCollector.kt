@@ -60,7 +60,7 @@ internal class AndroidFaultCollector(
         val build = buildCollector(adb, request.output, abi, sdk)
         val baseTraceConfig =
             Files.readString(engineRoot.resolve("android/ftrace.config")) +
-                if (request.cpuSamples && sdk >= 33) AndroidCpuSamples.config(packageName) else ""
+                if (request.cpuSamples && sdk >= 33) AndroidCpuSamples.config(packageName, pageSize) else ""
         val metadata =
             mutableMapOf<String, Any?>(
                 "schema_version" to 5,

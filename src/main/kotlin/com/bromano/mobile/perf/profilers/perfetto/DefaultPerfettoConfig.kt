@@ -59,7 +59,7 @@ val ATRACE_CATEGORIES =
 
 internal fun cpuDataSource(
     packageName: String,
-    coldCache: Boolean = false,
+    coldPageSize: Int? = null,
 ) = dataSource {
     config =
         dataSourceConfig {
@@ -67,10 +67,16 @@ internal fun cpuDataSource(
             perfEventConfig =
                 perfEventConfig {
                     // Perfetto checks cmdline when first draining a PID and caches the decision.
-                    // Batch a little longer so a new app can finish adopting its process name.
-                    // Cache eviction delays the rename further. Each 250 ms at 100 Hz can use ~1.6 MiB per CPU.
-                    ringBufferReadPeriodMs = if (coldCache) 500 else 250
-                    ringBufferPages = if (coldCache) 1024 else 512
+                    // Cache eviction can delay both the rename and the runtime's response to the maps request.
+                    // Each 250 ms at 100 Hz can use ~1.6 MiB per CPU.
+                    if (coldPageSize != null) {
+                        ringBufferReadPeriodMs = 1000
+                        ringBufferPages = 8 * 1024 * 1024 / coldPageSize
+                        remoteDescriptorTimeoutMs = 1000
+                    } else {
+                        ringBufferReadPeriodMs = 250
+                        ringBufferPages = 512
+                    }
                     timebase =
                         timebase {
                             counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK

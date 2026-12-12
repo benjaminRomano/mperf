@@ -6,18 +6,23 @@ import com.google.protobuf.TextFormat
 import perfetto.protos.traceConfig
 
 internal object AndroidCpuSamples {
-    fun config(packageName: String): String =
-        "\n" + TextFormat.printer().printToString(traceConfig { dataSources += cpuDataSource(packageName, coldCache = true) })
+    fun config(
+        packageName: String,
+        pageSize: Int,
+    ): String = "\n" + TextFormat.printer().printToString(traceConfig { dataSources += cpuDataSource(packageName, pageSize) })
 
     fun export(
         metadata: MutableMap<String, Any?>,
         pid: Long,
         startup: AndroidFaultProcessor.Startup,
         lost: Long,
+        skipped: Long = 0,
         query: (String) -> List<Map<String, String>>,
     ) {
         val warnings = mutableListOf<String>()
         metadata["cpu_lost_records"] = lost
+        metadata["cpu_skipped_samples"] = skipped
+        if (skipped > 0) warnings += "Perfetto skipped $skipped CPU samples device-wide. The startup profile may be incomplete."
         if (lost > 0) warnings += "Perfetto lost $lost CPU profiling records device-wide. Loss per process is unknown."
         val samples =
             try {
