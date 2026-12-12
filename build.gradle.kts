@@ -27,19 +27,7 @@ application { mainClass.set("com.bromano.mobile.perf.MainKt") }
 repositories { mavenCentral() }
 
 val mockitoAgent = configurations.create("mockitoAgent")
-val forwardedTestSystemProperties =
-    listOf(
-        "mperf.integration.enabled",
-        "mperf.integration.device",
-        "mperf.integration.instrumentation",
-        "mperf.integration.package",
-        "mperf.integration.testCase",
-        "mperf.integration.activity",
-        "mperf.integration.ios.enabled",
-        "mperf.integration.ios.device",
-        "mperf.integration.ios.bundle",
-        "mperf.integration.ios.appPath",
-    )
+val integrationProperties = providers.systemPropertiesPrefixedBy("mperf.integration.").get()
 
 dependencies {
     implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.4.10"))
@@ -143,16 +131,8 @@ tasks {
     register<Exec>("testFaultViewer") {
         group = "verification"
         description = "Run shared fault viewer model and navigation regression tests"
-        commandLine(
-            "node",
-            "--test",
-            "src/test/javascript/report_model.test.cjs",
-            "src/test/javascript/report_stacks.test.cjs",
-            "src/test/javascript/report_perfetto.test.cjs",
-            "src/test/javascript/release_ci.test.cjs",
-            "src/test/javascript/report_context.test.cjs",
-            "src/test/javascript/report_health.test.cjs",
-        )
+        val tests = fileTree("src/test/javascript") { include("*.test.cjs") }
+        commandLine(listOf("node", "--test") + tests.files.sorted())
     }
 
     check { dependsOn("testFaultViewer", verifyFaultResources) }
@@ -173,13 +153,9 @@ tasks {
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             showStandardStreams = true
         }
-        forwardedTestSystemProperties.forEach { key ->
-            System.getProperty(key)?.let { value ->
-                systemProperty(key, value)
-            }
-        }
+        systemProperties(integrationProperties)
         // Device state is external to Gradle inputs: never reuse live test results.
-        val live = forwardedTestSystemProperties.any { it.endsWith(".enabled") && System.getProperty(it) == "true" }
+        val live = integrationProperties.any { (name, value) -> name.endsWith(".enabled") && value.toBoolean() }
         outputs.cacheIf("Live device tests cannot be cached") { !live }
         outputs.upToDateWhen { !live }
         jvmArgs("-javaagent:${mockitoAgent.asPath}", "-XX:+EnableDynamicAgentLoading")

@@ -30,13 +30,12 @@ class IosProfilerIntegrationTest {
             java.lang.Boolean.getBoolean("mperf.integration.ios.enabled"),
             "Set -Dmperf.integration.ios.enabled=true to run iOS simulator integration tests",
         )
-        assumeTrue(System.getProperty("os.name").startsWith("Mac"), "iOS integration tests require macOS")
+        check(System.getProperty("os.name").startsWith("Mac")) { "iOS integration tests require macOS" }
         shell.runCommand("xcodebuild -version")
 
         val requestedDevice = System.getProperty("mperf.integration.ios.device")
         val simulator = requestedDevice ?: findSimulator()
-        assumeTrue(simulator != null, "No available iOS simulator runtime found")
-        val deviceId = requireNotNull(simulator)
+        val deviceId = requireNotNull(simulator) { "No available iOS simulator runtime found" }
         val wasBooted = isBooted(deviceId)
         val artifactDirectory = IntegrationArtifacts.directory("ios")
         val workspace =

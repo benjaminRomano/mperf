@@ -27,7 +27,7 @@ class AndroidProfilerIntegrationTest {
     private val shell = ShellExecutor()
     private val device by lazy {
         System.getProperty("mperf.integration.device")
-            ?: shell.getConnectedAndroidDevices().firstOrNull()
+            ?: error("Set -Dmperf.integration.device to a dedicated device serial")
     }
     private val instrumentationRunner =
         System.getProperty(
@@ -52,7 +52,6 @@ class AndroidProfilerIntegrationTest {
             java.lang.Boolean.getBoolean("mperf.integration.enabled"),
             "Set -Dmperf.integration.enabled=true to run emulator integration tests",
         )
-        assumeTrue(device != null, "No connected Android device found")
     }
 
     private fun createAdb(): Adb = Adb(device, shell)
@@ -133,7 +132,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
-    fun collects_perfetto_trace_from_macrobenchmark_sample() {
+    fun collect_perfetto() {
         assumeEnabled()
 
         val adb = createAdb()
@@ -153,7 +152,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
-    fun collects_simpleperf_trace_from_macrobenchmark_sample() {
+    fun collect_simpleperf() {
         assumeEnabled()
 
         val adb = createAdb()
@@ -172,7 +171,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
-    fun collects_method_trace_from_macrobenchmark_sample() {
+    fun collect_method() {
         assumeEnabled()
 
         val adb = createAdb()
@@ -191,7 +190,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
-    fun collects_perfetto_trace_from_ad_hoc_session() {
+    fun start_perfetto() {
         assumeEnabled()
 
         val adb = createAdb()
@@ -212,7 +211,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 15, unit = TimeUnit.MINUTES)
-    fun collects_simpleperf_profile_from_ad_hoc_session() {
+    fun start_simpleperf() {
         assumeEnabled()
 
         val adb = createAdb()
@@ -233,7 +232,7 @@ class AndroidProfilerIntegrationTest {
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
-    fun collects_method_trace_from_ad_hoc_session() {
+    fun start_method() {
         assumeEnabled()
 
         val adb = createAdb()

@@ -35,9 +35,6 @@ jobs:
       - name: Test install and uninstall scripts
         run: scripts/test-install.sh
 
-      - name: Test compatibility runner safety checks
-        run: node --test src/test/javascript/android_compatibility.test.cjs
-
       - name: Build, test, lint, and package
         run: ./gradlew build shadowJar jmhClasses generateDocs --no-daemon --stacktrace --warning-mode=all
 
@@ -85,11 +82,7 @@ jobs:
         run: |
           mkdir -p "$MPERF_INTEGRATION_ARTIFACTS"
           for attempt in 1 2; do
-            if ./gradlew test --no-daemon --stacktrace \
-              -Dmperf.integration.ios.enabled=true \
-              --tests com.bromano.mobile.perf.integration.IosProfilerIntegrationTest \
-              --tests com.bromano.mobile.perf.gecko.InstrumentsConverterTest \
-              2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture-attempt-$attempt.log"; then
+            if scripts/test.sh ios 2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture-attempt-$attempt.log"; then
               exit 0
             fi
             echo "had_failure=true" >> "$GITHUB_OUTPUT"

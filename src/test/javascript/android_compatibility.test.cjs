@@ -135,3 +135,14 @@ test("16K userspace simulation cannot pass as real kernel page-size coverage", (
     assert.equal(result.calls, "");
   }
 });
+
+test("profiling suite selectors narrow Gradle to one group or one flow", () => {
+  for (const [suite, suffix] of [
+    ["start", "start_*"], ["collect.method", "collect_method"], ["discovery", "discovers_*"],
+  ]) {
+    const result = runFixture(["fixture-device", "35", "4096", "emulator", suite]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.includes("AndroidProfilerIntegrationTest." + suffix));
+    assert.doesNotMatch(result.calls, /AndroidFaultCaptureIntegrationTest/);
+  }
+});

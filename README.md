@@ -453,6 +453,28 @@ JDK, Xcode, trace, and JMH configuration, consolidating table exports and overla
 the measured average from 3,912.775 ms/op to 2,005.120 ms/op (48.8%). Treat local results as comparative measurements;
 `xctrace`, Xcode, host load, and hardware materially affect absolute timings.
 
+### Test suites
+
+Run `scripts/test.sh host` for JVM, JavaScript, installer and lint checks. Use a dedicated booted emulator
+for Android. The runner verifies the serial and installs both fixture APKs. Set `IOS_SIMULATOR_UDID` to
+select an available iPhone simulator or let the iOS fixture choose one. Live tests run on every invocation.
+
+```bash
+export ANDROID_SERIAL=emulator-5554
+scripts/test.sh all                  # host, Android profilers and iOS (requires macOS and Xcode)
+scripts/test.sh android              # discovery, start and collect
+scripts/test.sh android.discovery
+scripts/test.sh android.start        # all ad hoc profilers
+scripts/test.sh android.collect.perfetto
+scripts/test.sh ios                  # live capture and saved trace conversion
+scripts/test.sh ios.capture
+scripts/test.sh ios.convert
+```
+
+Both `android.start` and `android.collect` accept `.perfetto`, `.method` or `.simpleperf`.
+Rooted compatibility testing stays opt-in via `scripts/test.sh android.faults` and requires the NDK as described below.
+Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM tests.
+
 ### CI compatibility and failure evidence
 
 Normal PR checks retain the single API 35 emulator and iOS Simulator jobs. A separate **Android compatibility**
