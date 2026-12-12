@@ -69,6 +69,7 @@
 | --skip-collect |  | Reprocess and report an existing exact capture |
 | --overwrite |  | Replace a non-empty output owned by mperf faults |
 | --compare | path | Second capture directory |
+| --mapping | path | R8 or ProGuard mapping for app DEX and ODEX method names |
 | --label | text | Primary capture label |
 | --compare-label | text | Comparison capture label |
 | --allow-incomparable |  | Allow an exploratory comparison despite provenance mismatches |
