@@ -497,11 +497,20 @@ pre {
     max-width: 230px;
   }
 }
+@media (max-width: 600px), (max-height: 650px) {
+  /* Scroll the reader when wrapped controls leave too little room for the chart and stack. */
+  html { overflow: hidden; }
+  body:not(.layout-mode) { overflow-y: auto; }
+  .workspace { flex: none; grid-template-rows: 640px; }
+  #selectedSource { max-height: 72px; overflow: auto; }
+  .source-scroll, .plot-scroll, #detail { overscroll-behavior: auto; }
+}
 @media (max-width: 600px) {
   .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(70px, 22%) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 180px max(640px, 80dvh);
   }
+  .health-only .workspace { grid-template-rows: max(480px, 80dvh); }
   .source-panel {
     border: 0;
     border-bottom: 1px solid var(--border);
