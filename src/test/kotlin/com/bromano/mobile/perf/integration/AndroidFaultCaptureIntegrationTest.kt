@@ -123,6 +123,10 @@ class AndroidFaultCaptureIntegrationTest {
         assertEquals(true, (metadata["io_capture"] as Map<*, *>)["requested"])
         assertEquals("exported", (metadata["io_results"] as Map<*, *>)["status"])
         assertEquals("complete", metadata["simpleperf_status"], "DWARF collection must not silently degrade")
+        // The native stream has six fixed 8-byte fields plus the perf header, even with DWARF enabled.
+        assertEquals(56, number(metadata["collector_max_sample_bytes"]), "DWARF payload leaked into native ring")
+        val companion = Json.readMap(output.resolve("simpleperf-metadata.json"))
+        assertEquals(64 * 1024 * 1024, number(companion["kernel_buffer_bytes_per_cpu"]))
         val matches = AndroidDwarf.exactMatches(output, metadata)
         assertTrue(matches.warnings.isEmpty(), "DWARF validation failed: ${matches.warnings}")
         val majors = number(faults["major"])

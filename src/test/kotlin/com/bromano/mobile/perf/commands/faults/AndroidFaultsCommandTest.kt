@@ -77,6 +77,7 @@ class AndroidFaultsCommandTest {
         assertEquals(0, result.statusCode, result.output)
         val request = workflow.requests.single()
         assertTrue(request.skipCollect)
+        assertEquals(null, request.dwarfKernelPages)
         assertEquals(null, request.packageName)
         assertTrue(!request.pullArtifacts)
         assertEquals(comparison.toAbsolutePath(), request.comparison)

@@ -79,6 +79,7 @@ struct perf_ring {
 };
 
 static volatile sig_atomic_t stop_requested;
+static size_t max_sample_bytes;
 
 static void handle_signal(int signal_number) {
   (void)signal_number;
@@ -135,6 +136,7 @@ static void drain_ring(struct perf_ring *ring, struct fault_sample *samples,
     }
 
     if (header.type == PERF_RECORD_SAMPLE) {
+      if (header.size > max_sample_bytes) max_sample_bytes = header.size;
       struct {
         uint64_t ip;
         uint32_t pid;
@@ -762,7 +764,7 @@ int main(int argc, char **argv) {
           " throttled=%" PRIu64 " callchain_entries=%zu"
           " callchain_overflow=%" PRIu64 " lost_counter_supported=%d"
           " max_samples=%d max_mappings=%d max_callchain_entries=%d"
-          " record_buffer_bytes=%zu perf_ring_bytes=%zu\n",
+          " record_buffer_bytes=%zu perf_ring_bytes=%zu max_sample_bytes=%zu\n",
           started_ns, ended_ns, sample_count, mapping_count, lost,
           integrity_errors, throttled, callchain_count, callchain_overflow,
           lost_counter_supported ? 1 : 0, MAX_SAMPLES, MAX_MAPPING_SAMPLES,
@@ -772,7 +774,8 @@ int main(int argc, char **argv) {
               (callchains_output_path == NULL
                    ? 0
                    : MAX_CALLCHAIN_ENTRIES * sizeof(*callchains)),
-          opened_rings * ((size_t)RING_DATA_PAGES + 1) * (size_t)page_size);
+          opened_rings * ((size_t)RING_DATA_PAGES + 1) * (size_t)page_size,
+          max_sample_bytes);
 
   free(callchains);
   free(mappings);

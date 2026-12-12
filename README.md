@@ -217,7 +217,8 @@ and zero loss. No nearest-time or ordinal stitching is performed. Invalid/unboun
 explicit warning, without invalidating usable native data. A valid independent stack stream is not relabeled as exact
 page attribution when native matches are unavailable. DWARF recording is intrusive and may lose samples on large apps.
 
-DWARF defaults to 4096 kernel ring pages per CPU and a 256 MiB userspace buffer. Tune these independently with
+With `--dwarf-stacks`, Simpleperf defaults to a 64 MiB kernel ring per CPU (16,384 pages on a 4 KiB kernel,
+4,096 pages on a 16 KiB kernel) and a 256 MiB userspace buffer. Tune these independently with
 `--dwarf-kernel-pages` (power of two, 64–16384) and `--dwarf-user-buffer-mb` (16–2048). Kernel-ring loss calls for
 kernel headroom; increasing only the userspace buffer cannot repair it. Larger buffers consume target RAM and can
 change the workload. Keep capture period one and zero-loss validation; compare buffer settings alongside results.
