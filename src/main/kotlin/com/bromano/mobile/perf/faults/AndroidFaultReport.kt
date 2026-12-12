@@ -226,36 +226,34 @@ internal class AndroidFaultReport(
                     val match = dwarf.matches[seq]
                     val stack = if (match != null) native.filter { it["kind"] == "kernel" } + match.stack else native
                     val detail = details[seq].orEmpty()
-                    mapOf<String, Any?>(
-                        "id" to seq,
-                        "time" to row.getValue("elapsed_ms").toDouble(),
-                        "major" to (row["event_type"] == "major"),
-                        "address" to "0x${AndroidBinary.unsignedAddress(row.getValue("address")).toString(16)}",
-                        "source" to file,
-                        "fileBacked" to (row["mapping_kind"] == "file"),
-                        "page" to offset?.div(pageSize),
-                        "offset" to offset,
-                        "thread" to "${row["thread_name"].orEmpty().ifBlank { "unnamed" }} (${row["tid"]})",
-                        "stack" to stack,
-                        "detail" to
+                    val section = detail["section"].orEmptyString()
+                    val code = detail.labels("methods") + detail.labels("aot_methods")
+                    val pageCode = detail.labels("page_methods") + detail.labels("aot_page_methods")
+                    buildMap<String, Any?> {
+                        put("id", seq)
+                        put("time", row.getValue("elapsed_ms").toDouble())
+                        put("major", (row["event_type"] == "major"))
+                        put("address", "0x${AndroidBinary.unsignedAddress(row.getValue("address")).toString(16)}")
+                        put("source", file)
+                        put("fileBacked", (row["mapping_kind"] == "file"))
+                        put("page", offset?.div(pageSize))
+                        put("offset", offset)
+                        put("thread", "${row["thread_name"].orEmpty().ifBlank { "unnamed" }} (${row["tid"]})")
+                        put("stack", stack)
+                        if (section.isNotBlank()) put("section", section)
+                        if (code.isNotEmpty()) put("code", code)
+                        if (pageCode.isNotEmpty()) put("pageCode", pageCode)
+                        if (detail["is_code"] == true || code.isNotEmpty()) put("isCode", true)
+                        detail["attribution"]?.let { put("attribution", it) }
+                        put(
+                            "detail",
                             buildMap<String, Any?> {
                                 match?.let { put("Stack evidence", Json.mapper.writeValueAsString(it.provenance)) }
-                                put("section", detail["section"].orEmptyString())
+                                put("section", section)
                                 put("dex", detail["dex"]?.toString()?.ifBlank { null } ?: row["zip_entry_name"].orEmpty())
-                                put(
-                                    "Compiled method at fault address (content, not caller)",
-                                    (detail["aot_methods"] as? List<*>)?.joinToString("; ").orEmpty(),
-                                )
-                                put(
-                                    "Compiled methods on this page (content, not callers)",
-                                    (detail["aot_page_methods"] as? List<*>)?.joinToString("; ").orEmpty(),
-                                )
-                                put(
-                                    "DEX methods on this page (content, not callers)",
-                                    (detail["page_methods"] as? List<*>)?.joinToString("; ").orEmpty(),
-                                )
                             },
-                    )
+                        )
+                    }
                 }.sortedWith(compareBy<Map<String, Any?>> { it["time"] as Double }.thenBy { it["id"] as Long })
         require(events.map { it["id"] }.distinct().size == events.size) { "Duplicate fault sequence identifiers" }
         val boundaries = path.resolve("vdex_dex_boundaries.csv")
@@ -295,7 +293,8 @@ internal class AndroidFaultReport(
                 "Major/minor are emitted Linux perf software fault events, not syscalls. Some kernel-accounted faults do not emit userspace perf samples.",
                 "Minor faults include anonymous allocation and copy-on-write, not just file-cache hits.",
                 "Read sources come from fault addresses and timestamped mappings. Native stacks are captured in the same event; DWARF stacks require a verified exact event match.",
-                "DEX method labels describe instructions stored on the faulted page, not proof those methods executed or triggered the fault.",
+                "Code labels locate bytes in the mapped file. Methods sharing a page may be unrelated to the faulting thread.",
+                "DEX code headers identify method metadata. Only the instruction bytes count as code.",
                 "VDEX names require every ART location checksum to match the APK DEX entries. VDEX remains one analytical file.",
                 "Page-cache insertions include app threads and workers touching exact app-owned device/inode pairs. They correlate with reads/readahead, not proof of fault causality.",
                 "Compare code-layout changes using repeated, equally prepared captures. R8 DEX order and ART-compiled OAT layout differ.",
@@ -351,6 +350,8 @@ internal class AndroidFaultReport(
             "provenance" to metadata,
         )
     }
+
+    private fun Map<String, Any?>.labels(key: String): List<String> = (this[key] as? List<*>)?.filterIsInstance<String>().orEmpty()
 
     private fun Any?.orEmptyString(): String = this?.toString().orEmpty()
 

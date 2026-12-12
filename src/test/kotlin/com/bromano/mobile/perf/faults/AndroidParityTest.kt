@@ -118,6 +118,94 @@ class AndroidParityTest {
         assertEquals("example.Startup.😀", AndroidBinary.dexMethods(unicode).single().name)
     }
 
+    @Test fun `fault labels distinguish DEX references headers and instructions across physical pages`() {
+        val data = dex()
+        val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val map =
+            listOf(
+                0 to 0,
+                1 to 112,
+                2 to 120,
+                3 to 124,
+                5 to 136,
+                6 to 144,
+                0x2002 to 192,
+                0x2000 to 256,
+                0x2001 to 320,
+                0x1000 to 384,
+            )
+        b.putInt(52, 384)
+        b.putInt(384, map.size)
+        for ((i, item) in map.withIndex()) {
+            b.putInt(388 + i * 12, item.first)
+            b.putInt(392 + i * 12, if (item.first == 1 || item.first == 0x2002) 2 else 1)
+            b.putInt(396 + i * 12, item.second)
+        }
+        val base = 4096L - 340
+        val archive = Files.write(directory.resolve("payload"), ByteArray(base.toInt()) + data)
+        val entry = ArchiveEntry("classes.dex", 0, base, base + data.size, 512, 512, "stored", 0)
+        val remote = "base.apk"
+        val faults =
+            listOf(122, 140, 144, 192, 258, 328, 336, 343, 344).mapIndexed { sequence, at ->
+                mapOf(
+                    "file_name" to remote,
+                    "zip_entry_name" to entry.name,
+                    "offset" to base + at,
+                    "sequence" to sequence,
+                    "mapping_kind" to "file",
+                    "event_type" to "major",
+                    "elapsed_ms" to sequence,
+                    "address" to 0x10000 + sequence,
+                )
+            }
+        Csv.write(directory.resolve("all_faults.csv"), faults.first().keys.toList(), faults)
+        val metadata =
+            mapOf(
+                "capture_status" to "collected",
+                "schema_version" to 5,
+                "processing_status" to "complete",
+                "page_size" to 4096,
+                "results" to mapOf("all_faults" to faults.size),
+                "collector_lost" to 0,
+                "collector_integrity_errors" to 0,
+                "collector_throttled" to 0,
+                "collector_callchain_overflow" to 0,
+                "collector_return_code" to 0,
+            )
+        Json.write(directory.resolve("capture_metadata.json"), metadata)
+
+        fun events(compression: String): List<Map<*, *>> {
+            val entries = mapOf(remote to listOf(entry.copy(compression = compression)))
+            AndroidBinary.enrich(directory, mapOf(remote to archive), entries, faults, 4096)
+            val run = AndroidFaultReport(directory).reportRun(directory, "DEX")
+            return (run.getValue("events") as List<*>).filterIsInstance<Map<*, *>>()
+        }
+
+        val owner = "classes.dex: example.Startup"
+        val method = listOf("$owner.start")
+        for (compression in listOf("stored", "vdex-027-standard")) {
+            val rows = events(compression)
+            assertEquals("DEX type IDs", rows[0]["section"])
+            assertEquals("DEX metadata · $owner", rows[0]["attribution"])
+            assertEquals("DEX metadata · $owner.start", rows[1]["attribution"])
+            assertEquals("DEX metadata · $owner", rows[2]["attribution"])
+            assertEquals("DEX strings", rows[3]["section"])
+            assertNull(rows[3]["attribution"])
+            assertEquals("DEX metadata · $owner", rows[4]["attribution"])
+            assertEquals("DEX code header · $owner.start", rows[5]["attribution"])
+            assertEquals(listOf(0L, 1L), rows.slice(6..7).map { it["page"] })
+            for ((i, row) in rows.withIndex()) {
+                assertEquals(method, row["pageCode"])
+                assertEquals(emptyList<Any>(), row["stack"])
+                assertEquals(i in 6..7, row["isCode"] == true)
+                assertEquals(if (i in 6..7) method else null, row["code"])
+            }
+        }
+        for (compression in listOf("method-8", "vdex-027-compact")) {
+            assertTrue(events(compression).all { it["code"] == null && it["pageCode"] == null && it["section"] == null })
+        }
+    }
+
     @Test fun `DEX malformed pointers tables identities and unsupported versions fail closed`() {
         for ((offset, value) in listOf(108 to 0, 112 to 36, 168 to -16, 92 to 112, 144 to 1, 332 to 10000)) {
             val data = dex()

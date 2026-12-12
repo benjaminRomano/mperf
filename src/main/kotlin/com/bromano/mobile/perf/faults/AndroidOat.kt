@@ -216,10 +216,8 @@ internal object AndroidOat {
             if (methods[middle].end <= start) low = middle + 1 else high = middle
         }
         return methods
-            .asSequence()
-            .drop(low)
+            .subList(low, methods.size)
             .takeWhile { it.start < end }
-            .toList()
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
