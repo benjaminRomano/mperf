@@ -30,6 +30,7 @@ data class AndroidFaultRequest(
     val cpuSamples: Boolean = false,
     val ioEvidence: Boolean = false,
     val mapping: Path? = null,
+    val nativeSymbols: List<Path> = emptyList(),
     val dwarfKernelPages: Int? = null,
     val dwarfUserBufferMb: Int = 256,
 )
@@ -54,7 +55,7 @@ internal class DefaultAndroidFaultWorkflow(
                 AndroidFaultCollector(engineRoot).collect(request)
                 collected = true
             }
-            AndroidFaultProcessor().process(request.output, request.mapping)
+            AndroidFaultProcessor().process(request.output, request.mapping, request.nativeSymbols)
         } catch (failure: Throwable) {
             val after = snapshot(metadata) to snapshot(marker)
             if (Files.isDirectory(request.output, LinkOption.NOFOLLOW_LINKS) &&

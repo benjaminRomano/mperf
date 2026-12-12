@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.validate
 import com.github.ajalt.clikt.parameters.types.choice
@@ -92,6 +93,9 @@ class AndroidFaultsCommand(
         .path(mustExist = true, canBeFile = false)
     private val mapping by option("--mapping", help = "R8 or ProGuard mapping for app DEX and ODEX method names")
         .path(mustExist = true, canBeDir = false)
+    private val nativeSymbols by option("--native-symbols", help = "Unstripped ELF file or directory of .so files. Repeat as needed")
+        .path(mustExist = true)
+        .multiple()
     private val label by option("--label", help = "Primary capture label").default("Capture")
     private val compareLabel by option("--compare-label", help = "Comparison capture label").default("Comparison")
     private val allowIncomparable by option(
@@ -128,6 +132,7 @@ class AndroidFaultsCommand(
                     comparison = compare?.absoluteNormalized(),
                     label = label,
                     mapping = mapping?.absoluteNormalized(),
+                    nativeSymbols = nativeSymbols.map { it.absoluteNormalized() },
                     comparisonLabel = compareLabel,
                     allowIncomparable = allowIncomparable,
                     dwarfStacks = dwarfStacks,
