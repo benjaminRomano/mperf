@@ -26,6 +26,7 @@ data class IosFaultRequest(
     val appArguments: List<String>,
     val overwrite: Boolean,
     val skipCollect: Boolean,
+    val dsyms: List<Path> = emptyList(),
 )
 
 fun interface IosFaultWorkflow {
@@ -40,7 +41,7 @@ internal class DefaultIosFaultWorkflow(
         if (!request.skipCollect) {
             IosFaultCollector(engineRoot).collect(request)
         } else {
-            IosFaultProcessor().process(request.output, request.app)
+            IosFaultProcessor().process(request.output, request.app, request.dsyms)
             IosFaultReport(engineRoot).build(request.output, request.output.resolve("report.html"))
         }
         return request.output.resolve("report.html")

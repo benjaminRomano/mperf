@@ -85,6 +85,10 @@ class IosProfilerIntegrationTest {
         val jar = Path.of("build/libs").listDirectoryEntries("*-all.jar").single()
         withFixture { deviceId, app, workspace ->
             val output = workspace.resolve("faults")
+            val dylib = app.resolve("Startup.dylib")
+            val dsym = workspace.resolve("Startup.dylib.dSYM")
+            shell.runArguments(listOf("xcrun", "strip", "-x", dylib.toString()))
+            assertTrue("_coldCode" !in shell.runArguments(listOf("xcrun", "nm", dylib.toString())).stdout)
             // Run the packaged command outside Gradle's test worker. Even a short host VM export can be hundreds of MiB.
             shell.runArguments(
                 listOf(
@@ -97,6 +101,8 @@ class IosProfilerIntegrationTest {
                     deviceId,
                     "--app",
                     app.toString(),
+                    "--dsym",
+                    dsym.toString(),
                     "--cache-policy",
                     "none",
                     "--settle-seconds",
@@ -117,6 +123,8 @@ class IosProfilerIntegrationTest {
 
             val pid = (metadata["target_pid"] as Number).toLong()
             val stats = metadata["stats"] as Map<*, *>
+            assertEquals(1, (stats["matched_dsyms"] as Number).toInt())
+            assertTrue("Startup.dylib" in metadata["image_uuids"] as Map<*, *>)
             val count = (stats["event_count"] as Number).toInt()
             val pageSize = (stats["page_size_bytes"] as Number).toLong()
             val query =
@@ -132,6 +140,7 @@ class IosProfilerIntegrationTest {
                 SELECT COUNT(*) AS events, COUNT(DISTINCT pid) AS processes, MIN(pid) AS pid,
                        (SELECT MIN(page) FROM code WHERE instr(symbols, '"_fixtureStartup"')) AS startup,
                        (SELECT MIN(page) FROM code WHERE instr(symbols, '"_fixtureLookup"')) AS lookup,
+                       (SELECT COUNT(*) FROM code WHERE instr(symbols, '"_coldCode"')) AS restored,
                        (SELECT COUNT(*) FROM fixture WHERE read_section = '__TEXT,__const'
                         AND read_section_is_code = 'false' AND read_page_has_code = 'false' AND symbols = '[]') AS data
                 FROM page_fault_events
@@ -147,6 +156,7 @@ class IosProfilerIntegrationTest {
             assertEquals(count, summary["events"].asInt)
             assertEquals(1, summary["processes"].asInt)
             assertEquals(pid, summary["pid"].asLong)
+            assertTrue(summary["restored"].asInt > 0, "Expected the dSYM to restore the stripped local function")
             assertTrue(summary["data"].asInt > 0, "Expected data pages without code in Startup.dylib")
             val startup = summary["startup"]
             val lookup = summary["lookup"]
@@ -207,9 +217,11 @@ class IosProfilerIntegrationTest {
             "startup.c",
             "Startup.dylib",
             "-dynamiclib",
+            "-g",
             "-install_name",
             "@executable_path/Startup.dylib",
         )
+        Files.move(app.resolve("Startup.dylib.dSYM"), app.resolveSibling("Startup.dylib.dSYM"))
         compile(
             "main.m",
             "MperfFixture",
