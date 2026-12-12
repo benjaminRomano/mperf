@@ -11,6 +11,7 @@ import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.UUID
 import java.util.zip.ZipFile
+import kotlin.io.path.nameWithoutExtension
 
 internal class BenchmarkInstrumentation(
     private val adb: Adb,
@@ -21,6 +22,7 @@ internal class BenchmarkInstrumentation(
         format: ProfilerFormat,
         sampleStacks: Boolean,
         output: Path,
+        heapPackage: String? = null,
     ) {
         val method = format == ProfilerFormat.METHOD
         val mode =
@@ -29,7 +31,13 @@ internal class BenchmarkInstrumentation(
                 sampleStacks && (adb.sdkVersion >= 33 || format == ProfilerFormat.SIMPLEPERF) -> "StackSampling"
                 else -> "None"
             }
-        val directory = adb.getDirUsableByAppAndShell(runner.substringBefore('/')) + "mperf-${UUID.randomUUID()}"
+        val id = "mperf-${UUID.randomUUID()}"
+        val directory = adb.getDirUsableByAppAndShell(runner.substringBefore('/')) + id
+        val remoteHeap = "/data/local/tmp/$id.hprof"
+        val heap = heapPackage?.let { output.resolveSibling("${output.nameWithoutExtension}.hprof") }
+        if (heap != null && (heap == output || Files.exists(heap))) {
+            throw PrintMessage("Choose a fresh path for the heap dump: $heap", printError = true, statusCode = 1)
+        }
         val command =
             buildString {
                 append("am instrument -w -r -e class ${shellQuote(test)} -e additionalTestOutputDir ${shellQuote(directory)}")
@@ -43,7 +51,8 @@ internal class BenchmarkInstrumentation(
 
         Logger.info("Running $test ($mode)")
         try {
-            val result = adb.shellResult(command, check = false, timeout = Duration.ofMinutes(10))
+            val script = if (heapPackage == null) command else withHeapDump(command, heapPackage, remoteHeap)
+            val result = adb.shellResult(script, check = false, timeout = Duration.ofMinutes(10))
             validateBenchmarkInstrumentationOutput(result.stdout, result.exitCode, result.stderr)
             // AndroidX writes into this run's private directory. No timestamp guessing or stale
             // files, even if a runner reports a path outside its additionalTestOutputDir.
@@ -58,8 +67,20 @@ internal class BenchmarkInstrumentation(
                     } ?: throw PrintMessage("Expected one $mode capture in $directory", printError = true, statusCode = 1)
             adb.pullCapture("$directory/$file", output) { if (!method) unpackPerfettoTrace(it) }
             Logger.success("Saved $output")
+            if (heap != null) {
+                if ("MPERF_HEAP_OK" !in result.stderr.lines()) {
+                    throw PrintMessage(
+                        "Heap dump failed for $heapPackage. The benchmark must launch a new dumpable process.\n${result.stderr}",
+                        printError = true,
+                        statusCode = 1,
+                    )
+                }
+                adb.pullCapture(remoteHeap, heap, ::validateHeapDump)
+                Logger.success("Saved $heap")
+            }
         } finally {
-            adb.shellResult("rm -rf ${shellQuote(directory)}", check = false)
+            val cleanup = if (heap == null) "" else " ${shellQuote(remoteHeap)}"
+            adb.shellResult("rm -rf ${shellQuote(directory)}$cleanup", check = false)
         }
     }
 }

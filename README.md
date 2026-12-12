@@ -307,6 +307,19 @@ Use `--no-sampling` for timeline only. Older devices keep timeline capture. A bi
 the entire generated configuration. Press Enter to finalize the recording. `--ui none` saves locally
 without opening a viewer or uploading, including when a trace host is configured.
 
+### One-shot Macrobenchmark with a heap dump
+
+```bash
+mperf android collect -p com.example.app -i com.example.benchmark/androidx.test.runner.AndroidJUnitRunner \
+  -t com.example.benchmark.StartupBenchmark#coldStart --heap-dump -o startup.perfetto-trace --ui none
+```
+
+This saves the sampled trace and a local `startup.hprof` from the first new app process observed during
+the test. Choose a benchmark that launches the target and a device that permits `am dumpheap`.
+The dump pauses the app and requests garbage collection, so use a separate run for timing comparisons.
+Heap dumps may contain sensitive data. mperf never uploads them and refuses to replace a previous dump.
+If the app never starts or the device denies the dump, the command fails and keeps the completed trace.
+
 ### Simpleperf
 
 ```bash
@@ -480,6 +493,7 @@ scripts/test.sh android              # discovery, start and collect
 scripts/test.sh android.discovery
 scripts/test.sh android.start        # all ad hoc profilers
 scripts/test.sh android.collect.perfetto
+scripts/test.sh android.collect.heap  # trace, CPU samples and HPROF together
 scripts/test.sh ios                  # live capture and saved trace conversion
 scripts/test.sh ios.capture
 scripts/test.sh ios.convert

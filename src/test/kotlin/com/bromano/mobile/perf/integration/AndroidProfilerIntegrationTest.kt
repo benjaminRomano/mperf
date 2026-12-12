@@ -18,6 +18,7 @@ import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -154,10 +155,11 @@ class AndroidProfilerIntegrationTest {
     private fun collect(
         format: String,
         vararg options: String,
+        destination: Path? = null,
     ): Path {
         assumeEnabled()
         val suffix = if (format == "method") ".trace" else ".perfetto-trace"
-        val output = IntegrationArtifacts.androidTrace("macrobenchmark-$format", suffix)
+        val output = destination ?: IntegrationArtifacts.androidTrace("macrobenchmark-$format", suffix)
         AndroidCollectCommand(shell, Config(), ProfileOpener(shell)).parse(
             listOf(
                 "-d",
@@ -184,6 +186,18 @@ class AndroidProfilerIntegrationTest {
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_perfetto() {
         val output = collect("perfetto")
+        assertContainsTraceMarkers(output)
+        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.MINUTES)
+    fun collect_heap(
+        @TempDir directory: Path,
+    ) {
+        // Keep heap contents out of CI artifacts, even when an assertion fails.
+        val output = collect("perfetto", "--heap-dump", destination = directory.resolve("capture.perfetto-trace"))
+        assertNonEmptyFile(directory.resolve("capture.hprof"))
         assertContainsTraceMarkers(output)
         if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
     }

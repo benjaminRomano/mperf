@@ -16,7 +16,7 @@ case "$suite" in
   profilers|faults) pattern="$profiler" ;;
   discovery) pattern="$profiler.discovers_*" ;;
   start|collect) pattern="$profiler.${suite}_*" ;;
-  start.perfetto|start.method|start.simpleperf|collect.perfetto|collect.method|collect.simpleperf)
+  start.perfetto|start.method|start.simpleperf|collect.perfetto|collect.method|collect.simpleperf|collect.heap)
     pattern="$profiler.${suite/./_}" ;;
   *) echo "Unknown Android suite: $suite" >&2; exit 2 ;;
 esac

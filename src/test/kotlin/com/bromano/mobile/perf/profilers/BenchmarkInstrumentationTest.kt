@@ -26,6 +26,21 @@ class BenchmarkInstrumentationTest {
     }
 
     @Test
+    fun `rejects partial or unrelated heap data`(
+        @TempDir directory: Path,
+    ) {
+        val heap = directory.resolve("app.hprof")
+        val header = "JAVA PROFILE 1.0.3\u0000".encodeToByteArray()
+        val end = byteArrayOf(0x2c) + ByteArray(8)
+        Files.write(heap, header + ByteArray(64))
+        assertThrows<IllegalStateException> { validateHeapDump(heap) }
+        Files.write(heap, ByteArray(64) + end)
+        assertThrows<IllegalStateException> { validateHeapDump(heap) }
+        Files.write(heap, header + ByteArray(64) + end)
+        validateHeapDump(heap)
+    }
+
+    @Test
     fun `unwraps one AndroidX protobuf while leaving raw traces alone`(
         @TempDir directory: Path,
     ) {
