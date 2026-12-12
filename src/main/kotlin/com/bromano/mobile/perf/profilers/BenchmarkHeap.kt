@@ -11,20 +11,30 @@ internal fun withHeapDump(
     target: String,
     remote: String,
 ): String =
-    """
-    pkg=${shellQuote(target)}
-    old=$(pidof -s "${'$'}pkg")
-    $command </dev/null &
+    $$"""
+    pkg=$${shellQuote(target)}
+    old=$(pidof -s "$pkg")
+    $$command </dev/null &
     runner=$!
-    while kill -0 "${'$'}runner" 2>/dev/null; do
-        pid=$(pidof -s "${'$'}pkg")
-        if [ -n "${'$'}pid" ] && [ "${'$'}pid" != "${'$'}old" ]; then
-            am dumpheap -g "${'$'}pid" ${shellQuote(remote)} >&2 && echo MPERF_HEAP_OK >&2
+    while kill -0 "$runner" 2>/dev/null; do
+        pid=$(pidof -s "$pkg")
+        if [ -n "$pid" ] && [ "$pid" != "$old" ]; then
+            # pidof can see the process before Activity Manager has attached the app.
+            for attempt in 1 2 3 4 5; do
+                if message=$(am dumpheap -g "$pid" $${shellQuote(remote)} 2>&1); then
+                    echo MPERF_HEAP_OK >&2
+                    break 2
+                fi
+                echo "$message" >&2
+                case "$message" in *"Unknown process"*) ;; *) break ;; esac
+                sleep 0.1
+                [ "$(pidof -s "$pkg")" = "$pid" ] || break
+            done
             break
         fi
         sleep 0.05
     done
-    wait "${'$'}runner"
+    wait "$runner"
     """.trimIndent()
 
 internal fun validateHeapDump(path: Path) {
