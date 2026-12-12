@@ -206,6 +206,7 @@ internal object AndroidBinary {
         data: ByteArray,
         offsets: SortedSet<Long> = sortedSetOf(),
         requested: Set<Int>? = null,
+        mapping: R8Mapping? = null,
     ): Dex =
         runCatching {
             require(
@@ -309,7 +310,10 @@ internal object AndroidBinary {
                 return string(b.u32(typesAt + index * 4))
             }
 
-            fun type(index: Long): String = descriptor(index).removeSurrounding("L", ";").replace('/', '.')
+            fun type(index: Long): String {
+                val name = descriptor(index).removeSurrounding("L", ";").replace('/', '.')
+                return mapping?.owner(name) ?: name
+            }
 
             val prototypes = mutableMapOf<Int, String>()
 
@@ -345,7 +349,12 @@ internal object AndroidBinary {
                 )
             }
 
-            fun member(at: Long): String = type(b.u16(at).toLong()) + "." + string(b.u32(at + 4))
+            fun member(at: Long): String {
+                if (mapping != null && at in methodsAt until methodsAt + 8 * methodCount) {
+                    mapping.method(profile(at))?.let { return it }
+                }
+                return type(b.u16(at).toLong()) + "." + string(b.u32(at + 4))
+            }
 
             // Resolve only the records touched by these faults. A referenced method may have no body here.
             val references = mutableMapOf<Long, String>()
@@ -455,9 +464,10 @@ internal object AndroidBinary {
         entries: Map<String, List<ArchiveEntry>>,
         faults: List<Map<String, Any?>>,
         pageSize: Long,
+        mapping: R8Mapping? = null,
     ): List<String> {
         val warnings = mutableListOf<String>()
-        val oat = AndroidOat.load(output, artifacts, warnings)
+        val oat = AndroidOat.load(output, artifacts, warnings, mapping)
         val details = mutableListOf<Map<String, Any?>>()
         // Reuse the verified VDEX ranges, ZIP directory and mapped events from processing.
         // Release each binary's method index before reading the next binary.
@@ -503,7 +513,8 @@ internal object AndroidBinary {
                     fun Region.inArchive(label: String = name) = copy(start = start + base, end = end + base, name = label)
                     if (entry.name.endsWith(".dex")) {
                         val relative = offsets.subSet(base, entry.dataEnd).mapTo(sortedSetOf()) { it - base }
-                        val dex = dex(data.copyOfRange(base.toInt(), entry.dataEnd.toInt()), relative)
+                        val bytes = data.copyOfRange(base.toInt(), entry.dataEnd.toInt())
+                        val dex = dex(bytes, relative, mapping = mapping?.forDex(remote, bytes, warnings))
                         for ((at, label) in dex.references) references[at + base] = "${entry.name}: $label"
                         sections += dex.sections.map { it.inArchive() }
                         for (method in dex.methods) {

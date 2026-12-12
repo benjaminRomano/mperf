@@ -18,3 +18,19 @@ when a symbol has no size. Each input binary is limited to 512 MiB.
 Check `image_uuids` in `capture_metadata.json` and `matched_dsyms`,
 `unmatched_dsyms`, `app_code_pages` and `named_app_code_pages` in
 `page_fault_stats.json`. The latter counts pages with at least one named start.
+
+## Android app methods
+
+```sh
+mperf faults android --skip-collect --out startup --mapping mapping.txt --no-open
+```
+
+Use the R8 or ProGuard file produced with the installed APK. Explicit map ID
+mismatches suppress decoding. A missing ID produces a warning. Class names and
+unambiguous method prototypes can be restored, including rewritten signatures.
+The fault offsets alone cannot reconstruct inlined source frames or line numbers.
+
+`fault_details.json` records file-relative, half-open byte ranges in `page_ranges`.
+The `name` reflects a matching mapping, while `profile` retains the exact packaged
+DEX descriptor for ART. ODEX ranges require the device's oatdump output and
+matching APK, VDEX and ODEX hashes. Aliases can share one instruction range.

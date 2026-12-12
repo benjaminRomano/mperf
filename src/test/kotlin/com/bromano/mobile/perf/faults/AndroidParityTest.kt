@@ -140,6 +140,15 @@ class AndroidParityTest {
         val resolved = AndroidOat.withProfiles(apk, listOf(method), warnings).single()
         val expected = "Lexample/Startup;->start(Lexample/Startup;)Lexample/Startup;"
         assertEquals(expected, resolved.profile)
+        val mapping =
+            Files.writeString(
+                directory.resolve("mapping.txt"),
+                "demo.Launch -> example.Startup:\n    demo.Launch begin(demo.Launch) -> start\n",
+            )
+        val named =
+            AndroidOat.withProfiles(apk, listOf(method), mutableListOf(), R8Mapping(mapping, "demo"), "/data/app/demo-1/base.apk").single()
+        assertEquals("demo.Launch.begin(demo.Launch)", named.name)
+        assertEquals(expected, named.profile)
         assertEquals(mapOf("start" to 10L, "end" to 20L, "name" to resolved.label, "profile" to expected), resolved.region().range())
         assertTrue(warnings.isEmpty())
         assertNull(AndroidOat.withProfiles(apk, listOf(method.copy(index = 1)), warnings).single().profile)
