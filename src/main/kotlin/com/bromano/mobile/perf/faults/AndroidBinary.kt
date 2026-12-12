@@ -58,7 +58,10 @@ internal object AndroidBinary {
         }
     }
 
-    fun elf(data: ByteArray): Elf =
+    fun elf(
+        data: ByteArray,
+        onFunction: ((Region) -> Unit)? = null,
+    ): Elf =
         runCatching {
             if (data.size < 64 || !data.copyOfRange(0, 4).contentEquals(byteArrayOf(127, 69, 76, 70)) || data[5] != 1.toByte()) return Elf()
             val b = Bytes(data)
@@ -104,12 +107,23 @@ internal object AndroidBinary {
                 } else {
                     b.u32(at + index * 4)
                 }
+
+            fun name(
+                table: Long,
+                size: Long,
+                index: Long,
+            ): String? {
+                if (index >= size || table > data.size - size) return null
+                val start = (table + index).toInt()
+                val end = (start until (table + size).toInt()).firstOrNull { data[it] == 0.toByte() } ?: return null
+                return String(data, start, end - start, Charsets.UTF_8)
+            }
             val namesHeader = sh + namesIndex * shSize
             val namesAt = field(namesHeader, 4)
             val namesSize = field(namesHeader, 5)
             b.bounds(namesAt, namesSize)
             val sections =
-                (0 until shCount).mapNotNull { i ->
+                (0 until shCount).map { i ->
                     val at = sh + i * shSize
                     val nameIndex = field(at, 0)
                     val kind = field(at, 1)
@@ -120,16 +134,49 @@ internal object AndroidBinary {
                     if ((flags and 2) == 0L ||
                         kind == 8L ||
                         size == 0L ||
-                        offset > data.size.toLong() - size ||
-                        nameIndex >= namesSize
+                        offset > data.size.toLong() - size
                     ) {
-                        return@mapNotNull null
+                        return@map null
                     }
-                    val start = (namesAt + nameIndex).toInt()
-                    val stop = (start until (namesAt + namesSize).toInt()).firstOrNull { data[it] == 0.toByte() } ?: return@mapNotNull null
-                    Region(offset, offset + size, String(data, start, stop - start, Charsets.UTF_8), address, flags and 4L != 0L)
+                    val label = name(namesAt, namesSize, nameIndex) ?: return@map null
+                    Region(offset, offset + size, label, address, flags and 4L != 0L)
                 }
-            Elf(segments, sections)
+            val elf = Elf(segments, sections.filterNotNull())
+            if (onFunction == null || b.u16(16) !in 2..3) return elf
+
+            // Symbol values in ET_EXEC and ET_DYN are virtual addresses. Only sized STT_FUNC
+            // records contained in their own executable section can identify stored instructions.
+            val arm = b.u16(18) == 40
+            val width = if (wide) 24L else 16L
+            for (i in sections.indices) {
+                val header = sh + i * shSize
+                val kind = field(header, 1)
+                if (kind != 2L && kind != 11L) continue // SHT_SYMTAB and SHT_DYNSYM
+                val entrySize = if (wide) b.u64(header + 56) else b.u32(header + 36)
+                val start = field(header, 4)
+                val size = field(header, 5)
+                val link = b.u32(header + if (wide) 40 else 24)
+                if (entrySize != width || link >= shCount || size % width != 0L || start > data.size - size) continue
+                val strings = sh + link * shSize
+                if (field(strings, 1) != 3L) continue
+                val names = field(strings, 4)
+                val length = field(strings, 5)
+                for (at in start until start + size step width) {
+                    val info = data[at.toInt() + if (wide) 4 else 12].toInt()
+                    if (info and 15 != 2) continue
+                    val index = b.u16(at + if (wide) 6 else 14)
+                    val section = sections.getOrNull(index)?.takeIf { it.executable } ?: continue
+                    val value = if (wide) b.u64(at + 8) else b.u32(at + 4)
+                    val bytes = if (wide) b.u64(at + 16) else b.u32(at + 8)
+                    val address = if (arm) value and -2L else value
+                    val delta = address - section.address
+                    if (bytes == 0L || delta < 0 || delta > section.end - section.start - bytes) continue
+                    val label = name(names, length, b.u32(at))?.takeIf { it.isNotBlank() } ?: continue
+                    val offset = section.start + delta
+                    onFunction(Region(offset, offset + bytes, label, address, executable = true))
+                }
+            }
+            elf
         }.getOrDefault(Elf())
 
     private data class Dex(
@@ -364,6 +411,7 @@ internal object AndroidBinary {
         // Reuse the verified VDEX ranges, ZIP directory and mapped events from processing.
         // Release each binary's method index before reading the next binary.
         for ((remote, rows) in faults.groupBy { it["file_name"] as? String }) {
+            if (remote == null) continue
             val local = artifacts[remote] ?: continue
             val offsets = rows.mapNotNullTo(sortedSetOf()) { it["offset"] as? Long }
             if (offsets.isEmpty()) continue
@@ -385,7 +433,10 @@ internal object AndroidBinary {
 
             val archive = entries[remote]
             if (archive == null) {
-                sections += elf(data).sections
+                // OAT code must come from the hash-bound device dump, never generic ELF symbols.
+                val art = remote.endsWith(".odex") || remote.endsWith(".oat")
+                val binary = if (art) elf(data) else elf(data) { index(methods, it) }
+                sections += binary.sections
             } else {
                 for (entry in archive) {
                     if (!entry.name.endsWith(".dex") && !entry.name.endsWith(".so")) continue
@@ -410,7 +461,10 @@ internal object AndroidBinary {
                             index(headers, Region(range.start - 16, range.start, range.name))
                         }
                     } else if (entry.name.endsWith(".so")) {
-                        val library = elf(data.copyOfRange(base.toInt(), entry.dataEnd.toInt()))
+                        val library =
+                            elf(data.copyOfRange(base.toInt(), entry.dataEnd.toInt())) {
+                                index(methods, it.inArchive("${entry.name}: ${it.name}"))
+                            }
                         sections += library.sections.map { it.inArchive("${entry.name} ${it.name}") }
                     }
                 }
@@ -430,6 +484,7 @@ internal object AndroidBinary {
                 val attribution =
                     when {
                         compiled.isNotEmpty() -> "ART compiled code"
+                        exact.any { it.executable } -> "ELF function"
                         exact.isNotEmpty() -> "DEX instructions"
                         header.isNotEmpty() -> "DEX code header · " + header.joinToString { it.name }
                         offset in references -> "DEX metadata · " + references.getValue(offset)

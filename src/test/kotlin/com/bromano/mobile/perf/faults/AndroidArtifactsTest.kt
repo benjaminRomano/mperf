@@ -16,6 +16,84 @@ class AndroidArtifactsTest {
     lateinit var directory: Path
 
     @Test
+    fun `only sized ELF functions in executable sections name the faulted bytes`() {
+        val data = ByteArray(768)
+        val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(byteArrayOf(127, 69, 76, 70, 2, 1))
+        b.putShort(16, 3)
+        b.putLong(40, 64)
+        b.putShort(58, 64)
+        b.putShort(60, 5)
+        b.putShort(62, 3)
+        val names = "\u0000.text\u0000.rodata\u0000start\u0000bad\u0000"
+        names.toByteArray().copyInto(data, 480)
+        // ELF virtual address 0x1000 maps to file offset 400. The same physical page includes data.
+        b
+            .position(128)
+            .putInt(1)
+            .putInt(1)
+            .putLong(6)
+            .putLong(0x1000)
+            .putLong(400)
+            .putLong(32)
+        b
+            .position(192)
+            .putInt(7)
+            .putInt(1)
+            .putLong(2)
+            .putLong(0x1020)
+            .putLong(432)
+            .putLong(32)
+        b.putInt(260, 3).putLong(280, 480).putLong(288, names.length.toLong())
+        b
+            .putInt(324, 11)
+            .putLong(344, 560)
+            .putLong(352, 24 * 6L)
+            .putInt(360, 3)
+            .putLong(376, 24)
+
+        fun symbol(
+            index: Int,
+            section: Short,
+            value: Long,
+            size: Long,
+        ) {
+            val at = 560 + index * 24
+            b.putInt(at, names.indexOf(if (index == 1) "start" else "bad"))
+            b
+                .put(at + 4, 2)
+                .putShort(at + 6, section)
+                .putLong(at + 8, value)
+                .putLong(at + 16, size)
+        }
+        symbol(1, 1, 0x1004, 8)
+        symbol(2, 1, 0x100c, 0)
+        symbol(3, 0, 0x1000, 4)
+        symbol(4, 2, 0x1020, 8)
+        symbol(5, 1, 0x101c, 8)
+
+        for (base in listOf(0L, 16_384L)) {
+            val remote = if (base == 0L) "libapp.so" else "base.apk"
+            val local = Files.write(directory.resolve(remote), ByteArray(base.toInt()) + data)
+            val entry = ArchiveEntry("lib/arm64-v8a/libapp.so", 0, base, base + data.size, 768, 768, "stored", 0)
+            val entries = if (base == 0L) emptyMap() else mapOf(remote to listOf(entry))
+            val rows =
+                listOf(403, 404, 411, 412, 432).mapIndexed { sequence, at ->
+                    mapOf("sequence" to sequence, "file_name" to remote, "offset" to base + at)
+                }
+            AndroidBinary.enrich(directory, mapOf(remote to local), entries, rows, 16_384)
+            val details = Json.mapper.readTree(directory.resolve("fault_details.json").toFile())
+            val label = if (base == 0L) "start" else "${entry.name}: start"
+            assertEquals(rows.size, details.size())
+            for ((i, detail) in details.withIndex()) {
+                assertEquals(listOf(label), detail.path("page_methods").map { it.asText() })
+                assertEquals(if (i in 1..2) listOf(label) else emptyList(), detail.path("methods").map { it.asText() })
+                assertEquals(i < 4, detail.path("is_code").asBoolean())
+            }
+        }
+    }
+
+    @Test
     fun `android 10 dex identities require the complete checksum list`() {
         val checksums = listOf(0x12345678L, 0x9abcdef0L)
         val analysis =
