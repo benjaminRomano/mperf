@@ -83,8 +83,9 @@ internal class IosFaultProcessor {
             }
         require(parsed.isNotEmpty()) { "No supported Virtual Memory fault rows were found for PID $targetPid" }
         val sorted = parsed.sortedWith(compareBy<Event> { it.timestamp }.thenBy { it.sourceIndex })
-        val first = sorted.first().timestamp
-        val events = sorted.filter { it.timestamp - first <= analysisWindowMs * 1_000_000.0 }
+        val start = if (metadata["target_kind"] == "simulator") simulatorAppStart(sorted, explicitBundleRoot) else 0
+        val first = sorted[start].timestamp
+        val events = sorted.subList(start, sorted.size).takeWhile { it.timestamp - first <= analysisWindowMs * 1_000_000.0 }
         val pageSize =
             events
                 .map { it.sizeBytes }
@@ -121,6 +122,7 @@ internal class IosFaultProcessor {
                 "schema_version" to 1,
                 "target_pid" to targetPid,
                 "event_count" to rows.size,
+                "excluded_launcher_events" to start,
                 "class_counts" to classCounts,
                 "operation_counts" to operationCounts,
                 "capture_span_ms" to rows.last()["time_since_first_fault_ms"],
@@ -147,6 +149,23 @@ internal class IosFaultProcessor {
         metadata["processing_engine"] = "kotlin"
         metadata["processing_status"] = "complete"
         Json.write(metadataPath, metadata)
+    }
+
+    // Instruments can label the Simulator launcher's pre-exec faults with the app's PID and name.
+    // Keep its address space separate only when the launcher gives way to dyld on a new thread.
+    private fun simulatorAppStart(
+        events: List<Event>,
+        bundleRoot: String,
+    ): Int {
+        if (bundleRoot.isBlank()) return 0
+        val launcher = events.first().thread.tid ?: return 0
+        val start = events.indexOfFirst { it.thread.tid != launcher }
+        if (launcher <= 0 || start < 1 || (events[start].thread.tid ?: 0) <= 0) return 0
+        if (events[start].tagged.frames.none { it.binary.path == "/usr/lib/dyld" }) return 0
+        if (events.subList(start, events.size).any { it.thread.tid == launcher }) return 0
+        val prefix = events.subList(0, start).asSequence().flatMap { it.tagged.frames }
+        if (prefix.any { pathWithin(it.binary.path, bundleRoot) }) return 0
+        return if (prefix.any { it.binary.path.endsWith("/usr/libexec/xpcproxy_sim") }) start else 0
     }
 
     private fun parse(

@@ -251,6 +251,11 @@ report attributes frames to the installed application bundle root, including bun
 extensions. The layout view determines app ownership from the mapped file. The reader can be in a different
 image entirely. Replay can use a local `--app` bundle when the original installation path is unavailable.
 
+On Simulator the app can inherit the PID of `xpcproxy_sim`. When a separate thread takes over in dyld
+and the launcher thread never resumes, the report counts the discarded prefix in
+`page_fault_stats.json` under `excluded_launcher_events`. Instruments may omit image load and unload
+times. Even with matching UUIDs, addresses reused by temporary mappings can make ownership uncertain.
+
 Simulator cache verification inventories app-bundle files and checks their residency with `mincore` immediately before
 launch. `auto` first attempts the host `purge` utility and can use bounded memory pressure when
 `--allow-host-pressure` is supplied. `--require-cold-cache` rejects a run unless eviction is confirmed. iOS does not
