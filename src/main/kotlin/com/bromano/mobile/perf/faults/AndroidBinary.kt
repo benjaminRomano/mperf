@@ -23,7 +23,16 @@ internal object AndroidBinary {
         val name: String,
         val address: Long = 0,
         val executable: Boolean = false,
-    )
+        val profile: String? = null,
+    ) {
+        fun range(): Map<String, Any> =
+            buildMap {
+                put("start", start)
+                put("end", end)
+                put("name", name)
+                if (profile != null) put("profile", profile)
+            }
+    }
 
     data class Elf(
         val segments: List<Region> = emptyList(),
@@ -183,13 +192,20 @@ internal object AndroidBinary {
         val methods: List<Region> = emptyList(),
         val sections: List<Region> = emptyList(),
         val references: Map<Long, String> = emptyMap(),
+        val profiles: Map<Int, String> = emptyMap(),
     )
 
     fun dexMethods(data: ByteArray): List<Region> = dex(data).methods
 
+    fun dexProfiles(
+        data: ByteArray,
+        indices: Set<Int>,
+    ): Map<Int, String> = dex(data, requested = indices).profiles
+
     private fun dex(
         data: ByteArray,
         offsets: SortedSet<Long> = sortedSetOf(),
+        requested: Set<Int>? = null,
     ): Dex =
         runCatching {
             require(
@@ -242,7 +258,7 @@ internal object AndroidBinary {
             }
             val (stringCount, stringsAt) = table(56, 4)
             val (typeCount, typesAt) = table(64, 4)
-            val (protoCount, _) = table(72, 12)
+            val (protoCount, protosAt) = table(72, 12)
             val (fieldCount, fieldsAt) = table(80, 8)
             val (methodCount, methodsAt) = table(88, 8)
             val (classCount, classesAt) = table(96, 32)
@@ -288,10 +304,45 @@ internal object AndroidBinary {
                     chars.toString()
                 }
 
-            fun type(index: Long): String {
-                require(index < typeCount)
-                val descriptor = string(b.u32(typesAt + index * 4))
-                return descriptor.removeSurrounding("L", ";").replace('/', '.')
+            fun descriptor(index: Long): String {
+                require(index in 0 until typeCount)
+                return string(b.u32(typesAt + index * 4))
+            }
+
+            fun type(index: Long): String = descriptor(index).removeSurrounding("L", ";").replace('/', '.')
+
+            val prototypes = mutableMapOf<Int, String>()
+
+            fun profile(at: Long): String {
+                val index = b.u16(at + 2)
+                val prototype =
+                    prototypes.getOrPut(index) {
+                        require(index < protoCount)
+                        val proto = protosAt + index * 12
+                        val parameters = b.u32(proto + 8)
+                        buildString {
+                            append('(')
+                            if (parameters != 0L) {
+                                require(parameters in dataStart until dataEnd && parameters % 4 == 0L)
+                                val count = b.u32(parameters)
+                                require(count <= 65535 && parameters + 4 + count * 2 <= dataEnd)
+                                for (i in 0 until count) append(descriptor(b.u16(parameters + 4 + i * 2).toLong()))
+                            }
+                            append(')')
+                            append(descriptor(b.u32(proto + 4)))
+                        }
+                    }
+                return descriptor(b.u16(at).toLong()) + "->" + string(b.u32(at + 4)) + prototype
+            }
+
+            if (requested != null) {
+                return@runCatching Dex(
+                    profiles =
+                        requested.associateWith {
+                            require(it in 0 until methodCount)
+                            profile(methodsAt + it * 8L)
+                        },
+                )
             }
 
             fun member(at: Long): String = type(b.u16(at).toLong()) + "." + string(b.u32(at + 4))
@@ -352,7 +403,7 @@ internal object AndroidBinary {
                         val end = instructions + 2 * b.u32(code + 12)
                         require(end <= dataEnd)
                         if (end > instructions) {
-                            result += Region(instructions, end, member(at))
+                            result += Region(instructions, end, member(at), profile = profile(at))
                         }
                     }
                 }
@@ -470,6 +521,7 @@ internal object AndroidBinary {
                 }
             }
 
+            val ranges = mutableMapOf<Long, List<Map<String, Any>>>()
             for (row in rows) {
                 val offset = row["offset"] as? Long ?: continue
                 val page = offset / pageSize
@@ -501,8 +553,14 @@ internal object AndroidBinary {
                         if (attribution != null) put("attribution", attribution)
                         if (exact.isNotEmpty()) put("methods", exact.map(Region::name).distinct())
                         put("page_methods", pageMethods.map(Region::name).distinct().sorted())
-                        put("aot_methods", compiled.map { "${it.dex} #${it.index}: ${it.name}" })
-                        put("aot_page_methods", compiledPage.map { "${it.dex} #${it.index}: ${it.name}" })
+                        put("aot_methods", compiled.map { it.label })
+                        put("aot_page_methods", compiledPage.map { it.label })
+                        put(
+                            "page_ranges",
+                            ranges.getOrPut(page) {
+                                (pageMethods + compiledPage.map { it.region() }).distinct().map { it.range() }
+                            },
+                        )
                     }
             }
         }
