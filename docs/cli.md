@@ -65,6 +65,7 @@
 | --dwarf-stacks |  | Record system-wide major-fault DWARF/ART stacks; enrich only exact, verified event matches |
 | --reclaim-mapped-apks |  | Opt in to page-out advice on other processes' read-only installed APK mappings; strict cache checks remain |
 | --no-pull-artifacts, --pull-artifacts |  | Pull APK and ART files for section attribution |
+| --cpu-samples |  | Sample the app's CPU stacks at 100 Hz during startup (Android 13+) |
 | --io-evidence |  | Capture available block I/O and scheduler events; export separate startup context CSVs |
 | --skip-collect |  | Reprocess and report an existing exact capture |
 | --overwrite |  | Replace a non-empty output owned by mperf faults |
