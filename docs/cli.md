@@ -190,6 +190,7 @@
 | --test, -t | text | Performance test to run |
 | --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
 | --require-samples |  | Verify target call stacks with Trace Processor and fail if missing |
+| --timing |  | First run the benchmark without profiling and save its metrics and iteration traces in a separate .timing directory |
 | --heap-dump |  | Save a local .hprof from the new target process (pauses the app) |
 | --no-sampling, --sampling |  | Request CPU stack samples on API 33+ |
 | --format, -f | (perfetto\|simpleperf\|method) | Macrobenchmark capture format |
