@@ -42,7 +42,14 @@ fun main(args: Array<String>) {
         ProfilerExecutorImpl(
             mapOf(
                 ProfilerFormat.PERFETTO to { shell, device, options ->
-                    PerfettoProfiler(shell, Adb(device, shell), options as PerfettoOptions)
+                    (options as PerfettoOptions).let {
+                        PerfettoProfiler(
+                            Adb(device, shell),
+                            it.configPb,
+                            it.sampleStacks,
+                            it.requireSamples,
+                        )
+                    }
                 },
                 ProfilerFormat.SIMPLEPERF to { shell, device, options ->
                     SimpleperfProfiler(shell, Adb(device, shell), options as SimpleperfOptions)
@@ -67,13 +74,6 @@ fun main(args: Array<String>) {
     createRootCommand(shell, config, profilerExecutor, profileOpener).main(args)
 }
 
-/**
- * Run CLI from string
- */
-fun runCli(args: String) {
-    main(shlexSplit(args))
-}
-
 fun createRootCommand(
     shell: Shell,
     config: Config,
@@ -92,55 +92,6 @@ fun createRootCommand(
         ),
         AndroidCommand().subcommands(
             AndroidStartCommand(shell, config, profilerExecutor),
-            AndroidCollectCommand(shell, config, profilerExecutor),
+            AndroidCollectCommand(shell, config, profileOpener),
         ),
     )
-
-/**
- * Perform string splitting as shell would do
- * Inspired by https://docs.python.org/3/library/shlex.html
- */
-internal fun shlexSplit(input: String): Array<String> {
-    val tokens = mutableListOf<String>()
-    val token = StringBuilder()
-    var inSingle = false
-    var inDouble = false
-    var escaped = false
-    var tokenStarted = false
-    var i = 0
-    while (i < input.length) {
-        val c = input[i]
-        when {
-            escaped -> {
-                token.append(c)
-                tokenStarted = true
-                escaped = false
-            }
-            c == '\\' && !inSingle -> escaped = true
-            c == '\'' && !inDouble -> {
-                inSingle = !inSingle
-                tokenStarted = true
-            }
-            c == '"' && !inSingle -> {
-                inDouble = !inDouble
-                tokenStarted = true
-            }
-            c.isWhitespace() && !inSingle && !inDouble -> {
-                if (tokenStarted) {
-                    tokens.add(token.toString())
-                    token.clear()
-                    tokenStarted = false
-                }
-            }
-            else -> {
-                token.append(c)
-                tokenStarted = true
-            }
-        }
-        i++
-    }
-    require(!escaped) { "Trailing escape in command line" }
-    require(!inSingle && !inDouble) { "Unterminated quote in command line" }
-    if (tokenStarted) tokens.add(token.toString())
-    return tokens.toTypedArray()
-}

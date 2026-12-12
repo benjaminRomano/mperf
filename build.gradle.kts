@@ -4,11 +4,11 @@ import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 plugins {
-    kotlin("jvm") version "2.4.10"
-    id("com.google.protobuf") version "0.10.0"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    kotlin("jvm") version "2.5.0"
+    id("com.google.protobuf") version "0.10.1"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
     id("com.gradleup.shadow") version "9.6.1"
-    id("me.champeau.jmh") version "0.7.3"
+    id("me.champeau.jmh") version "0.7.4"
     application
 }
 
@@ -27,26 +27,13 @@ application { mainClass.set("com.bromano.mobile.perf.MainKt") }
 repositories { mavenCentral() }
 
 val mockitoAgent = configurations.create("mockitoAgent")
-val forwardedTestSystemProperties =
-    listOf(
-        "mperf.integration.enabled",
-        "mperf.integration.device",
-        "mperf.integration.instrumentation",
-        "mperf.integration.package",
-        "mperf.integration.testCase",
-        "mperf.integration.activity",
-        "mperf.integration.ios.enabled",
-        "mperf.integration.ios.device",
-        "mperf.integration.ios.bundle",
-        "mperf.integration.ios.appPath",
-    )
+val integrationProperties = providers.systemPropertiesPrefixedBy("mperf.integration.").get()
 
 dependencies {
-    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.4.10"))
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.5.0"))
     implementation("com.github.ajalt.clikt:clikt:5.1.0")
     implementation("com.github.ajalt.clikt:clikt-markdown:5.1.0")
-    implementation("com.google.protobuf:protobuf-kotlin:4.36.0")
-    implementation("com.google.protobuf:protobuf-java:4.36.0")
+    implementation("com.google.protobuf:protobuf-kotlin:4.37.0")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.22.2")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.22.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
@@ -65,7 +52,7 @@ dependencies {
 kotlin { jvmToolchain(21) }
 
 protobuf {
-    protoc { artifact = "com.google.protobuf:protoc:4.36.0" }
+    protoc { artifact = "com.google.protobuf:protoc:4.37.0" }
     generateProtoTasks { all().forEach { it.builtins { id("kotlin") } } }
 }
 
@@ -143,16 +130,8 @@ tasks {
     register<Exec>("testFaultViewer") {
         group = "verification"
         description = "Run shared fault viewer model and navigation regression tests"
-        commandLine(
-            "node",
-            "--test",
-            "src/test/javascript/report_model.test.cjs",
-            "src/test/javascript/report_stacks.test.cjs",
-            "src/test/javascript/report_perfetto.test.cjs",
-            "src/test/javascript/release_ci.test.cjs",
-            "src/test/javascript/report_context.test.cjs",
-            "src/test/javascript/report_health.test.cjs",
-        )
+        val tests = fileTree("src/test/javascript") { include("*.test.cjs") }
+        commandLine(listOf("node", "--test") + tests.files.sorted())
     }
 
     check { dependsOn("testFaultViewer", verifyFaultResources) }
@@ -173,13 +152,9 @@ tasks {
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             showStandardStreams = true
         }
-        forwardedTestSystemProperties.forEach { key ->
-            System.getProperty(key)?.let { value ->
-                systemProperty(key, value)
-            }
-        }
+        systemProperties(integrationProperties)
         // Device state is external to Gradle inputs: never reuse live test results.
-        val live = forwardedTestSystemProperties.any { it.endsWith(".enabled") && System.getProperty(it) == "true" }
+        val live = integrationProperties.any { (name, value) -> name.endsWith(".enabled") && value.toBoolean() }
         outputs.cacheIf("Live device tests cannot be cached") { !live }
         outputs.upToDateWhen { !live }
         jvmArgs("-javaagent:${mockitoAgent.asPath}", "-XX:+EnableDynamicAgentLoading")

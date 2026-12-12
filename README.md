@@ -78,7 +78,7 @@ Press any key to stop tracing. When done, the trace opens in Perfetto UI by defa
 **Android: run a single performance test iteration and pull the trace**
 
 ```bash
-aperf collect -p com.example.app -i com.example.macrobenchmark/androidx.test.runner.AndroidJUnitRunner -t LoginBenchmark#loginByIntent
+aperf collect -p com.example.app -i com.example.macrobenchmark/androidx.test.runner.AndroidJUnitRunner -t loginByIntent
 ```
 
 **Note:** If you omit the device or instrumentation runner, the CLI lists choices interactively.
@@ -289,9 +289,42 @@ Perfetto supplies startup and scheduling context, and Simpleperf supplies option
 # Ad-hoc session
 aperf start -p com.example.app
 
+# Save a protobuf trace locally without uploading or opening a browser
+aperf start -p com.example.app -o capture.perfetto-trace --ui none
+
 # Single test iteration
-aperf collect -p com.example.app -t SomeBenchmark#case
+aperf collect -p com.example.app -t com.example.benchmark.SomeBenchmark#case
 ```
+
+On API 33+, `collect` requests AndroidX stack sampling in the same Perfetto recording as the benchmark.
+Use `--no-sampling` for a timeline only. Pass a fully qualified `package.Class#method` to skip discovery,
+or a method name to choose among matching cases. Each run pulls from its own output directory.
+For AndroidX 1.5 archives, mperf extracts a single protobuf and preserves multi-stream ZIPs for Perfetto.
+
+On API 33+, the default ad hoc trace also requests CPU stack samples for the target at 100 Hz.
+Use a profileable or debuggable app. Device policy, app activity and kernel support affect sample availability.
+Use `--no-sampling` for timeline only. Older devices keep timeline capture. A binary `--configPb` replaces
+the entire generated configuration. Press Enter to finalize the recording. `--ui none` saves locally
+without opening a viewer or uploading, including when a trace host is configured.
+
+For automated profiling, add `--require-samples` to `android start` or `android collect`. This downloads
+and caches the pinned Perfetto Trace Processor on first use, then checks for call stacks from the named
+app process before opening or uploading the trace. An empty profile returns a nonzero exit and keeps
+the trace. A cold start can miss stacks if the profiler sees the process before it takes the app name.
+Use a warm benchmark or start the app before ad hoc recording for more reliable CPU samples.
+
+### One-shot Macrobenchmark with a heap dump
+
+```bash
+mperf android collect -p com.example.app -i com.example.benchmark/androidx.test.runner.AndroidJUnitRunner \
+  -t com.example.benchmark.StartupBenchmark#warmStartup --heap-dump --require-samples -o startup.perfetto-trace --ui none
+```
+
+This saves the sampled trace and a local `startup.hprof` from the first new app process observed during
+the test, which can include an unmeasured warmup. Choose a benchmark that launches the target and a device that permits `am dumpheap`.
+The dump pauses the app and requests garbage collection, so use a separate run for timing comparisons.
+Heap dumps may contain sensitive data. mperf never uploads them and refuses to replace a previous dump.
+If the app never starts or the device denies the dump, the command fails and keeps the completed trace.
 
 ### Simpleperf
 
@@ -315,7 +348,7 @@ aperf start -f simpleperf -p com.example.app --ui perfetto
 
 # Macrobenchmark collection uses AndroidX stack sampling and emits a Perfetto trace.
 # `collect -f simpleperf` therefore opens in Perfetto by default.
-aperf collect -f simpleperf -p com.example.app -t SomeBenchmark#case
+aperf collect -f simpleperf -p com.example.app -t com.example.benchmark.SomeBenchmark#case
 ```
 
 ### ART Method Tracing
@@ -328,7 +361,7 @@ aperf start -p com.example.app -f method --ui perfetto
 
 # Macrobenchmark runs its configured measurement iterations first, then captures one additional
 # profiling iteration with method tracing enabled.
-aperf collect -p com.example.app -f method -t SomeBenchmark#case
+aperf collect -p com.example.app -f method -t com.example.benchmark.SomeBenchmark#case
 ```
 
 ### Instruments (iOS)
@@ -352,7 +385,7 @@ Recent Xcode releases do not reliably accept a simulator process as an `xctrace`
 `mperf` therefore launches or finds the requested app, records host processes as a compatibility fallback, and emits
 a warning. Converted Firefox Profiler and Perfetto output is filtered to the selected app PID; the raw `.trace` still
 contains other host processes, can be substantially larger, and should be treated as host-wide diagnostic data.
-Physical-device collection remains target-scoped.
+Physical-device collection remains target-scoped. Choose a fresh output path for each recording. The CLI preserves existing traces.
 
 To convert a saved Instruments trace into a Gecko profile for Firefox Profiler:
 
@@ -453,9 +486,33 @@ JDK, Xcode, trace, and JMH configuration, consolidating table exports and overla
 the measured average from 3,912.775 ms/op to 2,005.120 ms/op (48.8%). Treat local results as comparative measurements;
 `xctrace`, Xcode, host load, and hardware materially affect absolute timings.
 
+### Test suites
+
+Run `scripts/test.sh host` for JVM, JavaScript, installer and lint checks. Use a dedicated booted emulator
+for Android. The runner verifies the serial and installs both fixture APKs. Set `IOS_SIMULATOR_UDID` to
+select an available iPhone simulator or let the iOS fixture choose one. Live tests run on every invocation.
+
+```bash
+export ANDROID_SERIAL=emulator-5554
+scripts/test.sh all                  # host, Android profilers and iOS (requires macOS and Xcode)
+scripts/test.sh android              # discovery, start and collect
+scripts/test.sh android.discovery
+scripts/test.sh android.start        # all ad hoc profilers
+scripts/test.sh android.collect.perfetto
+scripts/test.sh android.collect.heap  # trace, CPU samples and HPROF together
+scripts/test.sh ios                  # live capture and saved trace conversion
+scripts/test.sh ios.capture
+scripts/test.sh ios.convert
+```
+
+Both `android.start` and `android.collect` accept `.perfetto`, `.method` or `.simpleperf`.
+Rooted compatibility testing stays opt-in via `scripts/test.sh android.faults` and requires the NDK as described below.
+Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM tests.
+
 ### CI compatibility and failure evidence
 
-Normal PR checks retain the single API 35 emulator and iOS Simulator jobs. A separate **Android compatibility**
+PR checks run Android 17 (API 37) and boot the newest available iPhone Simulator while Gradle prepares.
+CI retries the fixture build once on an HTTP 429 from a dependency repository, before installing either APK. A separate **Android compatibility**
 workflow runs weekly and on manual dispatch: API 29, 33, 35, and 36 with 4 KB kernel pages. Each run checks the device's
 actual API level, `getconf PAGE_SIZE`, and `/proc/self/smaps` kernel page size before installing fixtures;
 a missing image or mismatched page size fails visibly instead of silently reducing coverage. This matrix tests capture

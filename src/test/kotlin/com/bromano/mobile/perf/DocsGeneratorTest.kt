@@ -66,7 +66,7 @@ class DocsGeneratorTest {
         // A few other representative options
         assertContains(md, "| --out, -o | path | Output path for trace |")
         assertContains(md, "| --package, -p | text | Package name |")
-        assertContains(md, "| --ui | (PERFETTO\\|FIREFOX\\|INSTRUMENTS) | Profile viewer to open trace in |")
+        assertContains(md, "| --ui | (PERFETTO\\|FIREFOX\\|INSTRUMENTS\\|NONE) | Profile viewer to open trace in |")
     }
 
     @Test

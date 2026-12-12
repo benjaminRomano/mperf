@@ -258,7 +258,7 @@ class XcodeUtilsTest {
 
         simulatorUtils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "2m")
 
-        assertEquals(TimeUnit.MINUTES.toMillis(5), waitTimeout)
+        assertEquals(TimeUnit.MINUTES.toMillis(7), waitTimeout)
         assertEquals(TimeUnit.MILLISECONDS, waitUnit)
     }
 

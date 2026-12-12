@@ -16,17 +16,6 @@ interface ProfilerExecutor {
         output: Path,
         profileViewerOverride: ProfileViewer? = null,
     )
-
-    fun executeTest(
-        profilerOptionGroup: ProfilerOptionGroup,
-        shell: Shell,
-        device: String,
-        packageName: String,
-        instrumentationPackageName: String,
-        testCase: String,
-        output: Path,
-        profileViewerOverride: ProfileViewer? = null,
-    )
 }
 
 class ProfilerExecutorImpl(
@@ -61,24 +50,5 @@ class ProfilerExecutorImpl(
             profileViewerOverride,
             collector.targetProcessId,
         )
-    }
-
-    override fun executeTest(
-        profilerOptionGroup: ProfilerOptionGroup,
-        shell: Shell,
-        device: String,
-        packageName: String,
-        instrumentationPackageName: String,
-        testCase: String,
-        output: Path,
-        profileViewerOverride: ProfileViewer?,
-    ) {
-        val collector =
-            profilerFactories[profilerOptionGroup.format]?.invoke(shell, device, profilerOptionGroup)
-                ?: throw IllegalStateException("Invalid profiler: ${profilerOptionGroup.format}")
-
-        collector.executeTest(packageName, instrumentationPackageName, testCase, output)
-
-        profileOpener.openProfile(packageName, output, profilerOptionGroup.format, profileViewerOverride)
     }
 }

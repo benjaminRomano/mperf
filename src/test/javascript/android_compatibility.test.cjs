@@ -135,3 +135,49 @@ test("16K userspace simulation cannot pass as real kernel page-size coverage", (
     assert.equal(result.calls, "");
   }
 });
+
+test("profiling suite selectors narrow Gradle to one group or one flow", () => {
+  for (const [suite, suffix] of [
+    ["start", "start_*"], ["collect.method", "collect_method"], ["discovery", "discovers_*"],
+  ]) {
+    const result = runFixture(["fixture-device", "35", "4096", "emulator", suite]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.includes("AndroidProfilerIntegrationTest." + suffix));
+    assert.doesNotMatch(result.calls, /AndroidFaultCaptureIntegrationTest/);
+  }
+});
+
+test("CI retries only dependency rate limits and installs once", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mperf-install-fixture-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fixture = path.join(root, "integration-fixtures/android");
+  fs.mkdirSync(fixture, { recursive: true });
+  const script = path.join(fixture, "install.sh");
+  fs.copyFileSync(path.resolve("integration-fixtures/android/install.sh"), script);
+  const stub = (name, body) => fs.writeFileSync(path.join(root, name),
+    "#!/usr/bin/env bash\n" + body + "\n", { mode: 0o755 });
+  stub("sleep", 'echo delay >> "$CALLS"');
+  stub("adb", 'echo install >> "$CALLS"');
+  stub("gradlew", `
+    echo build >> "$CALLS"
+    if [[ "$*" != *"--max-workers=2"* || "$ALWAYS_FAIL" == yes ]]; then
+      echo "$ERROR" >&2
+      exit 1
+    fi`);
+  for (const [error, alwaysFail, expected] of [
+    ["compilation failed", "no", "build"],
+    ["Received status code 429", "yes", "build delay build"],
+    ["Received status code 429", "no", "build delay build install install"],
+  ]) {
+    const calls = path.join(root, "calls");
+    fs.writeFileSync(calls, "");
+    const result = spawnSync("bash", [script, "fixture-device"], {
+      encoding: "utf8", timeout: 5000,
+      env: { ...process.env, PATH: root + ":" + process.env.PATH, CI: "true",
+        CALLS: calls, ERROR: error, ALWAYS_FAIL: alwaysFail },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, expected.includes("install"), result.stderr);
+    assert.equal(fs.readFileSync(calls, "utf8").trim().split("\n").join(" "), expected);
+  }
+});

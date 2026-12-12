@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Explicit device selection is required: never fall back to somebody's attached phone.
-device="${1:?Usage: run-android-integration.sh SERIAL EXPECTED_API EXPECTED_PAGE_SIZE [emulator|physical] [profilers|faults]}"
+device="${1:?Usage: run-android-integration.sh SERIAL EXPECTED_API EXPECTED_PAGE_SIZE [emulator|physical] [suite]}"
 expected_api="${2:?Expected Android API level required}"
 expected_page_size="${3:?Expected page size (4096 or 16384) required}"
 mode="${4:-emulator}"
@@ -11,7 +11,16 @@ suite="${5:-profilers}"
 [[ "$expected_api" =~ ^[0-9]+$ ]] || { echo "Invalid API level" >&2; exit 2; }
 [[ "$expected_page_size" == 4096 || "$expected_page_size" == 16384 ]] || exit 2
 [[ "$mode" == emulator || "$mode" == physical ]] || exit 2
-[[ "$suite" == profilers || "$suite" == faults ]] || exit 2
+profiler=com.bromano.mobile.perf.integration.AndroidProfilerIntegrationTest
+case "$suite" in
+  profilers|faults) pattern="$profiler" ;;
+  discovery) pattern="$profiler.discovers_*" ;;
+  start|collect) pattern="$profiler.${suite}_*" ;;
+  collect.perfetto) pattern="$profiler.collect_perfetto*" ;;
+  start.perfetto|start.method|start.simpleperf|collect.method|collect.simpleperf|collect.heap)
+    pattern="$profiler.${suite/./_}" ;;
+  *) echo "Unknown Android suite: $suite" >&2; exit 2 ;;
+esac
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
@@ -60,12 +69,12 @@ fi
 
 integration-fixtures/android/install.sh "$device" 2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture-run.log"
 export MPERF_TEST_FAULTS=false
-tests=(--tests com.bromano.mobile.perf.integration.AndroidProfilerIntegrationTest)
+tests=(--tests "$pattern")
 if [[ "$suite" == faults ]]; then
   export MPERF_TEST_FAULTS=true
   tests+=(--tests com.bromano.mobile.perf.integration.AndroidFaultCaptureIntegrationTest)
   tests+=(--tests com.bromano.mobile.perf.faults.AndroidStartupWindowTest)
 fi
-./gradlew test --no-daemon --stacktrace --console=plain \
+./gradlew test --stacktrace --console=plain \
   -Dmperf.integration.enabled=true "-Dmperf.integration.device=$device" \
   "${tests[@]}" 2>&1 | tee -a "$MPERF_INTEGRATION_ARTIFACTS/fixture-run.log"

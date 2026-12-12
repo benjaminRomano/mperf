@@ -223,7 +223,9 @@ internal class IosFaultProcessor {
             "tagged-backtrace" ->
                 TaggedBacktrace(
                     label = node.attributes["fmt"].orEmpty(),
-                    frames = (child("backtrace") as? List<*>)?.filterIsInstance<Frame>().orEmpty(),
+                    frames =
+                        (child("backtrace") as? List<*>)?.filterIsInstance<Frame>()
+                            ?: node.children.mapNotNull { it.value as? Frame },
                 )
 
             "process" -> ProcessInfo(node.attributes["fmt"].orEmpty(), (child("pid") as? Number)?.toLong())

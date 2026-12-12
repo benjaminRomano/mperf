@@ -1,5 +1,10 @@
 package com.bromano.mobile.perf.utils
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 
 private const val ANDROID_N_SDK_VERSION = 24
@@ -111,22 +116,10 @@ class Adb(
 
     fun isRunning(packageName: String): Boolean =
         if (sdkVersion >= ANDROID_N_SDK_VERSION) {
-            shell("pidof $packageName", ignoreErrors = true).isNotEmpty()
+            shellResult("pidof ${shellQuote(packageName)}", check = false).stdout.trim().isNotEmpty()
         } else {
             shell("ps", ignoreErrors = true).contains(packageName)
         }
-
-    /**
-     * Get pid of package
-     *
-     * Note: Run with root if applicable to ensure processes started with root are discoverable (e.g. simpleperf)
-     *
-     * @return null if process is not found
-     */
-    fun pidof(processName: String): String? =
-        shell("pidof $processName", withRoot = true, ignoreErrors = true)
-            .split("\\s+".toRegex())
-            .firstOrNull { it.isNotBlank() }
 
     fun deleteSystemSetting(property: String): String = shell("settings delete system $property")
 
@@ -145,11 +138,29 @@ class Adb(
 
     fun getSystemSetting(property: String): String = shell("settings get system $property")
 
-    fun pull(
-        remotePath: String,
-        localPath: String,
+    /** Publish only a complete transfer. Keep the previous recording if adb fails or truncates it. */
+    fun pullCapture(
+        remote: String,
+        output: Path,
+        prepare: (Path) -> Unit = {},
     ) {
-        runCommand("pull ${quoteArgument(remotePath)} ${quoteArgument(localPath)}")
+        val size = shellResult("stat -c %s ${shellQuote(remote)}").stdout.trim().toLongOrNull()
+        check(size != null && size > 0) { "Missing or empty capture on device: $remote" }
+        val destination = output.toAbsolutePath()
+        Files.createDirectories(destination.parent)
+        val temporary = Files.createTempFile(destination.parent, ".mperf-", ".part")
+        try {
+            run("pull", remote, temporary.toString(), timeout = Duration.ofMinutes(10))
+            check(Files.size(temporary) == size) { "Incomplete capture: expected $size bytes from $remote" }
+            // adb can apply the device file mode to the local file, including for heap dumps.
+            Files
+                .getFileAttributeView(temporary, PosixFileAttributeView::class.java)
+                ?.setPermissions(PosixFilePermissions.fromString("rw-------"))
+            prepare(temporary)
+            Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
     }
 
     fun push(
@@ -157,15 +168,6 @@ class Adb(
         remotePath: String,
     ) {
         runCommand("push ${quoteArgument(localPath)} ${quoteArgument(remotePath)}")
-    }
-
-    fun delete(
-        path: String,
-        force: Boolean = false,
-        ignoreErrors: Boolean = true,
-    ) {
-        // TODO: Check for existence before attempting to delete to avoid stderr message
-        shell("rm${if (force) " -f" else ""} \"$path\"", ignoreErrors = ignoreErrors)
     }
 
     fun ls(path: String): List<String> = ls(path, ignoreErrors = false)
@@ -208,9 +210,10 @@ class Adb(
      * @return the resolved activity string, or null if none is found
      */
     fun resolveLaunchableActivity(packageName: String): String? {
-        val output = shell("cmd package resolve-activity --brief $packageName", ignoreErrors = true)
+        val output = shellResult("cmd package resolve-activity --brief ${shellQuote(packageName)}", check = false).stdout
         val resolved =
             output
+                .trimEnd()
                 .lines()
                 .lastOrNull()
                 ?.trim()
@@ -229,7 +232,11 @@ class Adb(
      */
     fun getTests(instrumentationPackageName: String): List<String> {
         // Enumerate tests using AndroidJUnitRunner log-only mode
-        val output = shell("am instrument -r -w -e log true -e logOnly true $instrumentationPackageName")
+        val output =
+            shellResult(
+                "am instrument -r -w -e log true -e logOnly true ${shellQuote(instrumentationPackageName)}",
+                timeout = Duration.ofMinutes(2),
+            ).stdout
 
         val tests = mutableListOf<String>()
         var currentClass: String? = null
@@ -237,7 +244,7 @@ class Adb(
             if (line.startsWith("INSTRUMENTATION_STATUS: class=")) {
                 currentClass = line.substringAfter("class=").trim()
             } else if (line.startsWith("INSTRUMENTATION_STATUS: test=") && !line.contains("test=null")) {
-                tests.add("$currentClass#${line.substringAfter("test=".trim())}")
+                currentClass?.let { tests.add("$it#${line.substringAfter("test=").trim()}") }
             }
         }
 

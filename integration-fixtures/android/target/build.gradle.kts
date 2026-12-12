@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace = "com.bromano.mperf.fixture"
-    compileSdk = 36
+    compileSdk { version = release(37) }
 
     defaultConfig {
         applicationId = "com.bromano.mperf.fixture"
         minSdk = 23
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
     }
@@ -24,5 +24,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.tracing:tracing:2.0.0-beta01")
+    implementation("androidx.tracing:tracing:2.0.5")
 }
