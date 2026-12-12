@@ -46,6 +46,9 @@ internal class StartupCommand(
     private val platform by option("--platform", help = "Target platform").choice("android", "ios").required()
     private val preset by option("--preset", help = "Recording type").choice("startup", "cpu", "memory", "io").default("startup")
     private val runs by option("--runs", help = "Number of recordings").int().restrictTo(1, 20).default(1)
+    private val retainDays by option("--retain-days", help = "Clean up older managed sessions under the default directory")
+        .int()
+        .restrictTo(min = 1)
     private val output by option("-o", "--out", help = "New session directory").path(canBeFile = false)
     private val device by option("-d", "--device", help = "Device serial or simulator UDID")
     private val packageName by option("-p", "--package", help = "Android package")
@@ -134,6 +137,7 @@ internal class StartupCommand(
         }
 
     override fun run() {
+        if (retainDays != null && output != null) throw UsageError("--retain-days requires the default output directory")
         val args = arguments()
         var selectedTarget =
             when {
@@ -166,6 +170,9 @@ internal class StartupCommand(
         if (faults) dispatch(AnalyzeCommand(), listOf(dir.toString(), "--out", dir.resolve("summary").toString()))
         writeSession(dir, created, requireNotNull(selectedTarget), selectedDevice)
         echo("Saved session in $dir")
+        retainDays?.let { days ->
+            pruneSessions(dir.parent, days, apply = true).forEach { echo("Removed expired session $it") }
+        }
     }
 
     private fun writeSession(
