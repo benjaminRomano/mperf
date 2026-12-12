@@ -4,6 +4,14 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      android:
+        type: boolean
+        required: true
+      ios:
+        type: boolean
+        required: true
   pull_request:
     branches: ["**"]
 
@@ -15,7 +23,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.scope.outputs.android }}
+      ios: ${{ steps.scope.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_type != 'tag' || github.event_name == 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select device jobs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "android=${{ inputs.android }}" >> "$GITHUB_OUTPUT"
+            echo "ios=${{ inputs.ios }}" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    if: github.ref_type != 'tag' || github.event_name == 'workflow_dispatch'
     name: Build (Gradle, JDK 21)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -58,6 +91,8 @@ jobs:
             build/test-results/
 
   ios-integration:
+    needs: changes
+    if: needs.changes.outputs.ios != 'false'
     name: iOS Simulator integration
     runs-on: macos-26
     timeout-minutes: 45
@@ -125,6 +160,8 @@ jobs:
             build/integration-artifacts/
 
   android-integration:
+    needs: changes
+    if: needs.changes.outputs.android != 'false'
     name: Android emulator integration
     runs-on: ubuntu-latest
     timeout-minutes: 60
