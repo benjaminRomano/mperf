@@ -15,12 +15,17 @@ class FixtureBenchmark {
     val benchmarkRule = MacrobenchmarkRule()
 
     @Test
-    fun startup() =
+    fun startup() = measure(StartupMode.COLD)
+
+    @Test
+    fun warmStartup() = measure(StartupMode.WARM)
+
+    private fun measure(mode: StartupMode) =
         benchmarkRule.measureRepeated(
             packageName = "com.bromano.mperf.fixture",
             metrics = listOf(StartupTimingMetric()),
             compilationMode = CompilationMode.None(),
-            startupMode = StartupMode.COLD,
+            startupMode = mode,
             iterations = 1,
             setupBlock = { pressHome() },
             measureBlock = { startActivityAndWait() },

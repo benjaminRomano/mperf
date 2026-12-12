@@ -14,14 +14,4 @@ interface Profiler {
         packageName: String,
         output: Path,
     )
-
-    /**
-     * Run Profiler over a single iteration of a performance test
-     */
-    fun executeTest(
-        packageName: String,
-        instrumentationRunner: String,
-        testCase: String,
-        output: Path,
-    )
 }

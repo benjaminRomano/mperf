@@ -3,16 +3,6 @@ package com.bromano.mobile.perf.gecko
 // The multiplier used for estimating whether the thread is idle instead of preempted or blocked
 const val THREAD_IDLE_MULTIPLIER = 5
 
-private val libraryComparator =
-    Comparator<Library> { libA, libB ->
-        when {
-            (libA.loadAddress > libB.loadAddress) -> 1
-            (libA.loadAddress < libB.loadAddress) -> -1
-            (libA.loadAddress == libB.loadAddress) -> 0
-            else -> 0
-        }
-    }
-
 /**
  * Generate a Gecko File
  */
@@ -21,40 +11,10 @@ object GeckoGenerator {
         libraryList: List<Library>,
         symbol: SymbolEntry,
     ): String? {
-        val dummyLib = Library("", "", symbol.address, "")
-        val position = libraryList.binarySearch(dummyLib, libraryComparator)
-
-        /** If key is not present, Collections.binarySearch returns "(-(insertion point) - 1)".
-         *  Since we're searching through a list of loaded libraries, we don't expect
-         *  the symbol to match any of the values exactly. Instead, we'll look for the library
-         *  that contains this address.
-         *
-         * For example, consider the following symbol lookup on the given sorted library list:
-         *                       symbol@0x1000052
-         *                             |
-         *                     v<<<<<<<|
-         *     +---------------+---------------+---------------+
-         *     | dyld          | Foundation    | UIKit         |
-         *     +---------------+---------------+---------------+
-         *     0x1000000        0x1a00000        0x1f00000
-         *
-         *      Though it matches against insert position == 1, we should attribute this
-         *      symbol to dyld.
-         */
-
-        if (position >= 0) {
-            // Found an exact match. This is unlikely, but should still be handled.
-            val res = libraryList.elementAt(position).path
-            return res
-        }
-
-        // Inverse operation of -(insertion point) - 1
-        val insertPosition = Math.abs(position) - 1
-        if (insertPosition == 0) {
-            return null
-        }
-        val res = libraryList.elementAt(insertPosition - 1).path
-        return res
+        if (symbol.address == ULong.MAX_VALUE) return null
+        val position = libraryList.binarySearchBy(symbol.address) { it.loadAddress }
+        // A negative result encodes the insertion point. The previous image owns this range.
+        return libraryList.getOrNull(if (position >= 0) position else -position - 2)?.path
     }
 
     fun createGeckoProfile(
@@ -65,13 +25,14 @@ object GeckoGenerator {
     ): GeckoProfile {
         val interval = if (timeProfilerSettings.highFrequency) 1.0 else 5.0
 
+        val symbolsByProcess = symbolsInfo.groupBy { it.pid }
         val threads =
             samples
                 .groupBy {
                     it.thread.pid to it.thread.tid
                 }.map { (processAndThreadId, samples) ->
                     val (processId, threadId) = processAndThreadId
-                    val processSymbols = symbolsInfo.filter { it.pid < 0 || it.pid == processId }
+                    val processSymbols = symbolsByProcess[processId].orEmpty()
                     val frameTable = mutableListOf<GeckoFrame>()
                     val stackTable = mutableListOf<GeckoStack>()
                     val stringTable = mutableListOf<String>()
@@ -79,7 +40,6 @@ object GeckoGenerator {
                     val frameMap = mutableMapOf<String, Long>()
                     // Stored as (stackPrefixId, frameId)
                     val stackMap = mutableMapOf<Pair<Long?, Long>, Long>()
-                    val stringMap = mutableMapOf<String, Long>()
 
                     var priorSample: InstrumentsSample? = null
 
@@ -88,22 +48,12 @@ object GeckoGenerator {
                             // Intern Frame
                             val frameIds =
                                 it.backtrace.map { frame ->
-                                    // Best effort try to find dsym string name
-                                    val dsymFrame = frame.name
-
-                                    // Intern String
-                                    val stringId =
-                                        stringMap.getOrPut(dsymFrame) {
-                                            val stringId = stringTable.size.toLong()
-                                            stringTable.add(dsymFrame)
-                                            stringId
-                                        }
-
-                                    frameMap.getOrPut(dsymFrame) {
+                                    frameMap.getOrPut(frame.name) {
                                         val frameId = frameTable.size.toLong()
+                                        stringTable.add(frame.name)
                                         frameTable.add(
                                             GeckoFrame(
-                                                stringId = stringId,
+                                                stringId = frameId,
                                                 category =
                                                     getLibraryCategory(
                                                         app,

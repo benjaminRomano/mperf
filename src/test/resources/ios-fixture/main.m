@@ -24,6 +24,8 @@
             }
             os_signpost_event_emit(log, signpost, "mperf.fixture.checkpoint", "checksum=%llu", checksum);
             os_signpost_interval_end(log, signpost, "mperf.fixture.workload");
+            // Leave headroom for xctrace to finalize recordings on hosted simulators.
+            [NSThread sleepForTimeInterval:0.05];
         }
     });
     return YES;

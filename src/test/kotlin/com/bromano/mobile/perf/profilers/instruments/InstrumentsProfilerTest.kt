@@ -56,23 +56,13 @@ class InstrumentsProfilerTest {
     }
 
     @Test
-    fun `execute deletes existing output before recording`() {
-        val tempDir: Path = createTempDirectory("instruments-profiler-delete")
-        val output = tempDir.resolve("trace.trace")
+    fun `execute preserves existing recordings`() {
+        val output = createTempDirectory("instruments-profiler-existing").resolve("trace.trace")
         Files.createDirectories(output)
-
-        doAnswer { invocation ->
-            val outputPath = Path.of(invocation.getArgument<String>(3))
-            assertTrue(outputPath.notExists(), "Existing output should be deleted before recording starts")
-            Files.createFile(outputPath)
-            null
-        }.whenever(mockXcodeUtils).record(any<String>(), any<List<String>>(), any<String>(), any<String>(), isNull())
-
+        val existing = Files.createFile(output.resolve("data"))
         val profiler = InstrumentsProfiler(mockXcodeUtils, InstrumentsProfilerOptions())
-
-        profiler.execute("com.example.app", output)
-
-        assertTrue(output.exists(), "Trace file should be recreated after recording")
+        assertThrows(PrintMessage::class.java) { profiler.execute("com.example.app", output) }
+        assertTrue(existing.exists())
     }
 
     @Test
@@ -223,14 +213,5 @@ class InstrumentsProfilerTest {
 
         assertTrue(error.message!!.contains("could not be terminated"))
         verify(mockXcodeUtils).record(any<String>(), any<List<String>>(), any<String>(), any<String>(), isNull())
-    }
-
-    @Test
-    fun `executeTest fails explicitly because Android instrumentation is unsupported`() {
-        val profiler = InstrumentsProfiler(mockXcodeUtils, InstrumentsProfilerOptions())
-
-        assertThrows(UnsupportedOperationException::class.java) {
-            profiler.executeTest("com.example.app", "runner", "test", Path.of("trace.trace"))
-        }
     }
 }

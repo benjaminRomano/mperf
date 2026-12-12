@@ -2,6 +2,9 @@ package com.bromano.mobile.perf.profilers.perfetto
 
 import com.bromano.mobile.perf.utils.Adb
 import perfetto.protos.FtraceConfigKt.compactSchedConfig
+import perfetto.protos.PerfEventConfigKt.callstackSampling
+import perfetto.protos.PerfEventConfigKt.scope
+import perfetto.protos.PerfEventsKt.timebase
 import perfetto.protos.PerfettoConfig
 import perfetto.protos.PerfettoConfig.TraceConfig.BufferConfig.FillPolicy
 import perfetto.protos.TraceConfigKt.bufferConfig
@@ -9,6 +12,7 @@ import perfetto.protos.TraceConfigKt.dataSource
 import perfetto.protos.androidPowerConfig
 import perfetto.protos.dataSourceConfig
 import perfetto.protos.ftraceConfig
+import perfetto.protos.perfEventConfig
 import perfetto.protos.processStatsConfig
 import perfetto.protos.sysStatsConfig
 import perfetto.protos.traceConfig
@@ -55,6 +59,7 @@ val ATRACE_CATEGORIES =
 fun createPerfettoConfig(
     packageName: String,
     adb: Adb,
+    sampleStacks: Boolean = true,
 ): PerfettoConfig.TraceConfig =
     traceConfig {
         fileWritePeriodMs = 2500
@@ -77,6 +82,29 @@ fun createPerfettoConfig(
                 sizeKb = 4096
                 fillPolicy = FillPolicy.RING_BUFFER
             }
+
+        if (sampleStacks && adb.sdkVersion >= 33) {
+            dataSources +=
+                dataSource {
+                    config =
+                        dataSourceConfig {
+                            name = "linux.perf"
+                            perfEventConfig =
+                                perfEventConfig {
+                                    timebase =
+                                        timebase {
+                                            counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK
+                                            frequency = 100
+                                            timestampClock = PerfettoConfig.PerfEvents.PerfClock.PERF_CLOCK_MONOTONIC
+                                        }
+                                    callstackSampling =
+                                        callstackSampling {
+                                            scope = scope { targetCmdline.add(packageName) }
+                                        }
+                                }
+                        }
+                }
+        }
 
         dataSources +=
             dataSource {

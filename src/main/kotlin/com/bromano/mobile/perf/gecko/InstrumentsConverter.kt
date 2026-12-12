@@ -21,32 +21,20 @@ object InstrumentsConverter {
                 runBlocking {
                     val settingsDeferred =
                         async(Dispatchers.IO) { InstrumentsParser.getInstrumentsSettings(input, runNum) }
-                    val traceDataDeferred = async(Dispatchers.IO) { InstrumentsParser.loadTraceData(input, runNum) }
+                    val traceDataDeferred = async(Dispatchers.IO) { InstrumentsParser.loadTraceData(input, runNum, processId) }
                     settingsDeferred.await() to traceDataDeferred.await()
                 }
             }
 
-        val concatenatedSamples =
-            traceData.syscallSamples +
-                traceData.threadIdSamples +
-                traceData.virtualMemorySamples +
-                traceData.samples
-        val selectedSamples =
-            processId?.let { selectedPid -> concatenatedSamples.filter { it.thread.pid.toLong() == selectedPid } }
-                ?: concatenatedSamples
-        require(selectedSamples.isNotEmpty()) {
+        require(traceData.samples.isNotEmpty()) {
             processId?.let { "Instruments trace does not contain samples for process $it" }
                 ?: "Instruments trace does not contain samples"
         }
-        val selectedLibraries =
-            processId?.let { selectedPid -> traceData.loadedImageList.filter { it.pid.toLong() == selectedPid } }
-                ?: traceData.loadedImageList
-
         return Logger.timedLog("Converting to Gecko format") {
             GeckoGenerator.createGeckoProfile(
                 app,
-                selectedSamples,
-                selectedLibraries,
+                traceData.samples,
+                traceData.loadedImageList,
                 timeProfilerSettings,
             )
         }
