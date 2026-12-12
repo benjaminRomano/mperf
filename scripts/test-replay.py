@@ -67,6 +67,23 @@ def check_report(folder, scaled):
     return report.stat().st_size, len(events)
 
 
+def check_summary(command, folder):
+    capture = json.loads((folder / "capture.json").read_text())
+    if capture["version"] != 1 or capture["platform"] != folder.name or not capture["pages"]:
+        raise ValueError("Unexpected portable startup capture")
+    summary = folder.parent / "summary"
+    subprocess.run([*command, "analyze", folder / "capture.json", "--export", "-o", summary], check=True)
+    result = json.loads((summary / "analysis.json").read_text())
+    html = (summary / "index.html").read_text()
+    if result["baseline"]["ids"] != [capture["id"]] or result["candidate"] is not None:
+        raise ValueError("Expected one independent launch and no comparison")
+    if result["exports"] or list(summary.glob("*.txt")):
+        raise ValueError("Unsampled pages cannot support profile exports")
+    embedded = html.split('<script type="application/json" id="data">', 1)[1].split("</script>", 1)[0]
+    if json.loads(embedded) != result:
+        raise ValueError("The startup summary differs from analysis.json")
+
+
 def replay(command, platform, scaled):
     with tempfile.TemporaryDirectory(prefix="mperf-replay-") as temp:
         folder = Path(temp) / platform
@@ -86,6 +103,8 @@ def replay(command, platform, scaled):
         elapsed = time.monotonic() - start
         peak = usage.ru_maxrss / (MIB if sys.platform == "darwin" else 1024)
         size, count = check_report(folder, scaled)
+        if not scaled:
+            check_summary(command, folder)
         print(f"{platform}: {count} events, {elapsed:.2f}s, {peak:.1f} MiB peak RSS, {size/MIB:.2f} MiB report", flush=True)
         if scaled and (elapsed > 12 or peak > 640 or size > 10 * MIB):
             raise ValueError(f"{platform} replay exceeded a budget (12 s, 640 MiB RSS, 10 MiB HTML)")
