@@ -531,3 +531,124 @@ pre {
     flex-wrap: wrap;
   }
 }
+
+/* The initial view compares offsets inside one file. Keep trace controls in the explorer. */
+.reader-heading, .touch-heading, .scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reader-heading h1 { margin-right: auto; overflow-wrap: anywhere; }
+#mode { display: flex; }
+#mode button { padding: 6px 12px; border-color: var(--border); }
+#mode [aria-pressed="true"] { color: white; background: #203b53; border-color: #203b53; }
+.layout-mode :is(.toolbar, .selection-bar, .workspace), .health-only .toolbar { display: none; }
+#layoutPanel {
+  display: grid;
+  grid-template-columns: minmax(220px, 22%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+#layoutPanel aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #f7f9fb;
+  border-right: 1px solid var(--border);
+}
+.file-tools { padding: 18px 16px 12px; display: grid; gap: 8px; }
+.file-tools :is(select, input) { min-width: 0; width: 100%; padding: 6px; }
+#layoutFiles { overflow: auto; flex: 1; }
+#layoutFiles button {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 16px;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-left: 3px solid transparent;
+  overflow-wrap: anywhere;
+}
+#layoutFiles button:is(:hover, [aria-pressed="true"]) {
+  background: #e2eef9;
+  color: #124b79;
+  border-left-color: #3572b6;
+}
+#layoutFiles span, .coverage, .file-path, .io-hint, .scale, .file-metrics span, .pair small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.coverage { padding: 14px 16px; border-top: 1px solid var(--border); }
+#fileLayout { overflow: auto; padding: 22px clamp(16px, 3vw, 48px) 48px; overflow-wrap: anywhere; }
+#fileLayout h2 { font-size: 21px; }
+#fileLayout h3 { font-size: 15px; margin: 0; }
+#fileLayout summary { cursor: pointer; }
+.file-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 15px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--border);
+}
+.file-metrics b { display: block; font-size: 22px; font-weight: 600; }
+.layout-map {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 7px 14px;
+  font-size: 12px;
+  align-items: center;
+}
+.strip { position: relative; height: 14px; background: #eef1f5; overflow: hidden; }
+.strip i { position: absolute; inset-block: 0; min-width: 2px; }
+.io-hint { margin-top: 8px; }
+#layoutPairs {
+  padding: 14px 16px;
+  margin: 18px 0;
+  border-left: 3px solid #008271;
+  background: #f1f8f7;
+}
+#layoutPairs p { margin-top: 6px; }
+#layoutPairs button { border: 1px solid #b9d7d1; border-radius: 4px; }
+#layoutPairs button:disabled { color: #a5a7ae; cursor: default; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.pair button { padding: 10px 12px; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.pair span { color: #006853; font-size: 12px; }
+.pair strong { display: block; margin: 4px 0; }
+#touches { margin-top: 10px; font-size: 12px; }
+.page-row {
+  display: grid;
+  grid-template-columns: 95px 60px minmax(0, 1fr) 92px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 6px;
+  border-bottom: 1px solid #e3e8ee;
+}
+.page-row span:last-child { text-align: right; }
+.page-row b { color: #95490f; }
+.page-row::-webkit-details-marker { display: none; }
+summary.page-row span:first-child::before { content: "› "; color: var(--accent); }
+#touches > div, .page-row:hover, [open] .page-row { background: #f1f5f9; }
+.page-info { padding: 12px; background: #f9fbfd; }
+.page-info ul { padding-left: 18px; margin: 3px 0 10px; }
+.page-info p, #morePages { margin: 6px 0; }
+.page-info button { display: block; margin: 0 0 10px; }
+@media (max-width: 720px) {
+  #layoutPanel { display: block; overflow: auto; }
+  #layoutPanel aside { border: 0; }
+  .file-tools { grid-template-columns: 1fr 1fr; padding: 10px; }
+  .file-tools h2 { display: none; }
+  #layoutFiles { flex: none; max-height: 116px; }
+  #layoutFiles button { padding: 7px 10px; }
+  .coverage { padding: 8px 10px; }
+  #fileLayout { overflow: visible; padding: 14px 10px; }
+  .file-metrics { grid-template-columns: 1fr 1fr; }
+  .pair { grid-template-columns: 1fr; }
+  .page-row { grid-template-columns: 70px 36px minmax(0, 1fr) 48px; gap: 4px; }
+  #runLabel { max-width: 100%; }
+  #run { max-width: 80%; }
+}

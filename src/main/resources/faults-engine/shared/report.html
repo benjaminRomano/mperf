@@ -11,16 +11,20 @@
   </head>
   <body>
     <header class="profile-header">
-      <h1>__TITLE__</h1>
+      <div class="reader-heading">
+        <h1>__TITLE__</h1>
+        <label id="runLabel">Run <select id="run"></select></label>
+        <div id="mode">
+          <button id="showLayout" aria-pressed="true">Startup layout</button>
+          <button id="showEvents" aria-pressed="false">Event explorer</button>
+        </div>
+      </div>
       <p id="summary"></p>
       <p id="cacheStatus"></p>
       <p id="perfettoStatus" role="status" hidden></p>
     </header>
+    <section id="layoutPanel" aria-label="Startup layout" hidden></section>
     <div class="toolbar">
-      <label
-        >Run
-        <select id="run"></select
-      ></label>
       <label
         >Faults
         <select id="kind">
@@ -312,6 +316,7 @@
     </script>
     <script>
       __MODEL__;
+      __LAYOUT__;
     </script>
     <script>
       __CONTEXT__;

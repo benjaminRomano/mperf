@@ -1,0 +1,61 @@
+// Run with playwright-cli run-code on a generated Android or iOS fixture report.
+async (page) => {
+  const files = page.locator("#layoutFiles button");
+  const chosen = page.locator('#layoutFiles [aria-pressed="true"]');
+  const selected = await chosen.getAttribute("title");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (
+    await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  )
+    throw Error("Startup layout overflows the viewport");
+  if (viewport) await page.setViewportSize(viewport);
+
+  if ((await files.count()) > 1) {
+    const other = await files.nth(1).getAttribute("title");
+    await files.nth(1).click();
+    if ((await chosen.getAttribute("title")) !== other)
+      throw Error("File selection did not follow the clicked path");
+    await files.first().click();
+  }
+  const search = page.locator("#layoutSearch");
+  await search.fill("__no_match_for_layout_test__");
+  await page.getByRole("heading", { name: "No matching files" }).waitFor();
+  await search.fill("");
+  const pair = page.locator("[data-touch]").first();
+  if (await pair.count()) {
+    await page.locator("#codeOnly").check();
+    await pair.click();
+  } else await page.locator("summary.page-row").first().click();
+  const row = page.locator("#touches details[open]");
+  const index = Number(
+    (await row.locator("summary span").nth(1).innerText()).replaceAll(",", ""),
+  );
+  const first = await page.evaluate(
+    ({ selected, index }) => {
+      const run = REPORT.runs[Number(document.getElementById("run").value)];
+      return run.events.find(
+        (e) =>
+          e.source === selected &&
+          e.page === index &&
+          (!e.detail?.["VM operation"] ||
+            ["File Backed Page In", "Page Cache Hit"].includes(
+              e.detail["VM operation"],
+            )),
+      ).order;
+    },
+    { selected, index },
+  );
+  await row.locator("[data-inspect]").click();
+  if (
+    (await page.locator("#source").inputValue()) !== selected ||
+    !(await page.locator("#detail").innerText()).includes("#" + first + " ·")
+  )
+    throw Error(
+      "The explorer did not open the first event for the selected page",
+    );
+  await page.locator("#showLayout").click();
+  await row.waitFor();
+  await page.locator("#layoutScope").selectOption("all");
+  if ((await files.count()) < 1) throw Error("All files is empty");
+};
