@@ -109,7 +109,7 @@
 | --out, -o | path | Output path for trace |
 | --bundle, -b | text | Bundle identifier (e.g. com.example.app) |
 | --device, -d | text | Device/Simulator UDID |
-| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS) | Profile viewer to open trace in |
+| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
 | --help, -h |  | Show this message and exit |
 
 ### convert
@@ -121,7 +121,7 @@
 | --app | text | Name of app (e.g. YourApp) |
 | --run | int | Which run within the trace file to analyze |
 | --output, -o | path | Output Path for gecko profile |
-| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS) | Profile viewer to open trace in |
+| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
 | --help, -h |  | Show this message and exit |
 
 ## android
@@ -135,7 +135,7 @@
 
 | Name | Description |
 |---|---|
-| start | Run profiler over abitrary app session |
+| start | Run profiler over an arbitrary app session |
 | collect | Collect performance data over single iteration of a performance test |
 
 ### start
@@ -145,6 +145,7 @@
 |---|---|---|
 | --format, -f | (perfetto\|simpleperf\|method) | Profiler to use for collection |
 | --configPb | path | Perfetto binary config |
+| --no-sampling, --sampling |  | Sample target CPU stacks in the default Perfetto trace on API 33+ |
 | --simpleperfArgs | text | Custom options for simpleperf record command |
 | --symfs | path | Directory to find binaries with symbols and debug info [Simpleperf only] |
 | --mapping | path | Mapping file for simpleperf deobfuscation |
@@ -153,7 +154,7 @@
 | --out, -o | path | Output path for trace |
 | --package, -p | text | Package name |
 | --device, -d | text | Device serial |
-| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS) | Profile viewer to open trace in |
+| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
 | --help, -h |  | Show this message and exit |
 
 ### collect
@@ -166,9 +167,10 @@
 | --instrumentation, -i | text | Instrumentation runner (e.g. com.example.macrobenchmark/androidx.test.runner.AndroidJUnitRunner) |
 | --device, -d | text | Device serial |
 | --test, -t | text | Performance test to run |
-| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS) | Profile viewer to open trace in |
+| --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
 | --format, -f | (perfetto\|simpleperf\|method) | Profiler to use for collection |
 | --configPb | path | Perfetto binary config |
+| --no-sampling, --sampling |  | Sample target CPU stacks in the default Perfetto trace on API 33+ |
 | --simpleperfArgs | text | Custom options for simpleperf record command |
 | --symfs | path | Directory to find binaries with symbols and debug info [Simpleperf only] |
 | --mapping | path | Mapping file for simpleperf deobfuscation |

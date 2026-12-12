@@ -42,7 +42,7 @@ class AndroidCollectCommand(
     // TODO: As-is, this will allow users to provide UI options which are not valid for certain profilers.
     // There doesn't seem to be an easy way to override this based on the ProfilerOptionGroup sub-class
     val profileViewerOverride by option("--ui", help = "Profile viewer to open trace in")
-        .enum<ProfileViewer>()
+        .enum<ProfileViewer>(ignoreCase = true)
 
     // TODO: Profiler Option values are not used for Benchmark command.
     // Re-think the approach here

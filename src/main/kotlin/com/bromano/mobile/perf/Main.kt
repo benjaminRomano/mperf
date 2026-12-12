@@ -42,7 +42,7 @@ fun main(args: Array<String>) {
         ProfilerExecutorImpl(
             mapOf(
                 ProfilerFormat.PERFETTO to { shell, device, options ->
-                    PerfettoProfiler(shell, Adb(device, shell), options as PerfettoOptions)
+                    (options as PerfettoOptions).let { PerfettoProfiler(Adb(device, shell), it.configPb, it.sampleStacks) }
                 },
                 ProfilerFormat.SIMPLEPERF to { shell, device, options ->
                     SimpleperfProfiler(shell, Adb(device, shell), options as SimpleperfOptions)

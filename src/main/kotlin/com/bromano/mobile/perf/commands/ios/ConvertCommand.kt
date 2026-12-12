@@ -42,7 +42,7 @@ class ConvertCommand(
         .required()
 
     val profileViewerOverride by option("--ui", help = "Profile viewer to open trace in")
-        .enum<ProfileViewer>()
+        .enum<ProfileViewer>(ignoreCase = true)
         .default(ProfileViewer.FIREFOX)
 
     override fun run() {

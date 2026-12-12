@@ -20,7 +20,9 @@ abstract class ProfilerOptionGroup(
 
 class PerfettoOptions : ProfilerOptionGroup(ProfilerFormat.PERFETTO) {
     val configPb by option("--configPb", help = "Perfetto binary config")
-        .path()
+        .path(mustExist = true, canBeDir = false)
+    val sampleStacks by option("--sampling", help = "Sample target CPU stacks in the default Perfetto trace on API 33+")
+        .flag("--no-sampling", default = true)
 }
 
 class MethodOptions : ProfilerOptionGroup(ProfilerFormat.METHOD)

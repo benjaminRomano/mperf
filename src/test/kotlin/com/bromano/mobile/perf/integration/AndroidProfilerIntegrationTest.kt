@@ -1,12 +1,12 @@
 package com.bromano.mobile.perf.integration
 
-import com.bromano.mobile.perf.PerfettoOptions
 import com.bromano.mobile.perf.ProfilerOptionGroup
 import com.bromano.mobile.perf.SimpleperfOptions
 import com.bromano.mobile.perf.androidProfilerOptions
 import com.bromano.mobile.perf.profilers.method.MethodProfiler
 import com.bromano.mobile.perf.profilers.perfetto.PerfettoProfiler
 import com.bromano.mobile.perf.profilers.simpleperf.SimpleperfProfiler
+import com.bromano.mobile.perf.tools.NativeTraceProcessor
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.ShellExecutor
 import com.github.ajalt.clikt.core.CliktCommand
@@ -113,6 +113,24 @@ class AndroidProfilerIntegrationTest {
         }
     }
 
+    private fun assertTargetSamples(path: Path) {
+        val query =
+            """
+            SELECT COUNT(*) FROM perf_sample
+            JOIN thread USING (utid) JOIN process USING (upid)
+            WHERE process.name = '${packageName.replace("'", "''")}' AND callsite_id IS NOT NULL
+            """.trimIndent()
+        val result = shell.runArguments(listOf(NativeTraceProcessor().materialize().toString(), "-Q", query, path.toString()))
+        val count =
+            result.stdout
+                .trim()
+                .lines()
+                .last()
+                .toLong()
+        assertTrue(count > 0, "No sampled stacks for $packageName in $path")
+        println("Target samples with call stacks: $count")
+    }
+
     private fun assertContainsTraceMarkers(path: Path) {
         val traceBytes = Files.readAllBytes(path).toString(Charsets.ISO_8859_1)
         FIXTURE_TRACE_MARKERS.forEach { marker ->
@@ -139,7 +157,7 @@ class AndroidProfilerIntegrationTest {
         assertBenchmarkSampleAvailable(adb)
         val output = IntegrationArtifacts.androidTrace("macrobenchmark-perfetto", ".perfetto-trace")
 
-        PerfettoProfiler(shell, adb, PerfettoOptions()).executeTest(
+        PerfettoProfiler(adb).executeTest(
             packageName = packageName,
             instrumentationRunner = instrumentationRunner,
             testCase = testCase,
@@ -199,14 +217,13 @@ class AndroidProfilerIntegrationTest {
         val output = IntegrationArtifacts.androidTrace("adhoc-perfetto", ".perfetto-trace")
 
         PerfettoProfiler(
-            shell,
             adb,
-            PerfettoOptions(),
             awaitStop = { exerciseTargetApp(adb) },
         ).execute(packageName, output)
 
         assertNonEmptyFile(output)
         assertContainsTraceMarkers(output)
+        if (adb.sdkVersion >= 33) assertTargetSamples(output)
     }
 
     @Test

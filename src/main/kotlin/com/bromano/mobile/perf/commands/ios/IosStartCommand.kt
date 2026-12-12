@@ -33,7 +33,7 @@ class IosStartCommand(
     private val device by option("-d", "--device", help = "Device/Simulator UDID")
 
     val profileViewerOverride by option("--ui", help = "Profile viewer to open trace in")
-        .enum<ProfileViewer>()
+        .enum<ProfileViewer>(ignoreCase = true)
 
     override fun run() {
         val finalOutputPath =

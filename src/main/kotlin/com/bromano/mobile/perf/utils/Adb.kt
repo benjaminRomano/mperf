@@ -1,5 +1,8 @@
 package com.bromano.mobile.perf.utils
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Duration
 
 private const val ANDROID_N_SDK_VERSION = 24
@@ -144,6 +147,25 @@ class Adb(
     }
 
     fun getSystemSetting(property: String): String = shell("settings get system $property")
+
+    /** Publish only a complete transfer. Keep the previous recording if adb fails or truncates it. */
+    fun pullCapture(
+        remote: String,
+        output: Path,
+    ) {
+        val size = shellResult("stat -c %s ${shellQuote(remote)}").stdout.trim().toLongOrNull()
+        check(size != null && size > 0) { "Missing or empty capture on device: $remote" }
+        val destination = output.toAbsolutePath()
+        Files.createDirectories(destination.parent)
+        val temporary = Files.createTempFile(destination.parent, ".mperf-", ".part")
+        try {
+            run("pull", remote, temporary.toString(), timeout = Duration.ofMinutes(10))
+            check(Files.size(temporary) == size) { "Incomplete capture: expected $size bytes from $remote" }
+            Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
 
     fun pull(
         remotePath: String,

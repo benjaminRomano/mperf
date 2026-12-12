@@ -20,4 +20,7 @@ enum class ProfileViewer {
      * iOS Instruments app
      */
     INSTRUMENTS,
+
+    /** Save locally without opening a viewer or uploading. */
+    NONE,
 }

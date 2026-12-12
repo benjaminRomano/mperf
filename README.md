@@ -289,9 +289,18 @@ Perfetto supplies startup and scheduling context, and Simpleperf supplies option
 # Ad-hoc session
 aperf start -p com.example.app
 
+# Save a protobuf trace locally without uploading or opening a browser
+aperf start -p com.example.app -o capture.perfetto-trace --ui none
+
 # Single test iteration
 aperf collect -p com.example.app -t SomeBenchmark#case
 ```
+
+On API 33+, the default ad hoc trace also requests CPU stack samples for the target at 100 Hz.
+Use a profileable or debuggable app. Device policy, app activity and kernel support affect sample availability.
+Use `--no-sampling` for timeline only. Older devices keep timeline capture. A binary `--configPb` replaces
+the entire generated configuration. Press Enter to finalize the recording. `--ui none` saves locally
+without opening a viewer or uploading, including when a trace host is configured.
 
 ### Simpleperf
 

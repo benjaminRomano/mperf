@@ -12,6 +12,23 @@ import kotlin.test.assertTrue
 
 class DefaultPerfettoConfigTest {
     @Test
+    fun `modern default samples only the target and can be disabled`() {
+        val adb =
+            mock<Adb> {
+                on { sdkVersion } doReturn 37
+                on { shell(any(), any(), any()) } doReturn "am"
+            }
+        val config = createPerfettoConfig("com.example", adb)
+        val source =
+            config.dataSourcesList
+                .single { it.config.name == "linux.perf" }
+                .config.perfEventConfig
+        assertEquals(100L, source.timebase.frequency)
+        assertEquals(listOf("com.example"), source.callstackSampling.scope.targetCmdlineList)
+        assertTrue(createPerfettoConfig("com.example", adb, false).dataSourcesList.none { it.config.name == "linux.perf" })
+    }
+
+    @Test
     fun `createPerfettoConfig builds expected data sources and categories`() {
         val adb =
             mock<Adb> {
@@ -30,6 +47,7 @@ class DefaultPerfettoConfigTest {
         assertEquals(PerfettoConfig.TraceConfig.BufferConfig.FillPolicy.RING_BUFFER, cfg.getBuffers(1).fillPolicy)
 
         val dataSourceNames = cfg.dataSourcesList.map { it.config.name }.toSet()
+        assertTrue("linux.perf" !in dataSourceNames)
         assertTrue("linux.ftrace" in dataSourceNames)
         assertTrue("android.packages_list" in dataSourceNames)
         assertTrue("android.surfaceflinger.frametimeline" in dataSourceNames)
