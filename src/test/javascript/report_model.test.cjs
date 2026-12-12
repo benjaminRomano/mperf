@@ -127,3 +127,112 @@ test("source totals reconcile file-backed majors with excluded JIT and unknown m
   assert.equal(FaultModel.sourceVisibility(subset, true).visible.length, 7);
   assert.equal(FaultModel.sourceVisibility(subset, true).hidden.length, 12);
 });
+
+const touch = (source, page, time, detail = {}) => ({
+  source,
+  page,
+  time,
+  address: "0x1000",
+  major: false,
+  ...detail,
+});
+const analyze = (events, cache) =>
+  FaultModel.locality({
+    events,
+    io: { cache },
+    sources: { a: { app: true }, b: {} },
+  });
+
+test("first touches group by full file identity, never caller or virtual address", () => {
+  const result = analyze([
+    touch("b", 2, 0, { code: ["library"], major: true }),
+    touch("a", 2, 1, { pageCode: ["near"], stack: [{ label: "caller" }] }),
+    touch("a", 2, 2, { code: ["exact"], major: true }),
+    touch("a", 2, 3, { code: ["exact"] }),
+    touch("a", 4, 4, { section: "class definitions" }),
+    touch("a", 5, 5, { isCode: true }),
+    touch("?", null, 6, { major: true }),
+    touch("a", 8, 7, { fileBacked: false }),
+    touch("a", 9, 8, { addressPlot: false }),
+  ]);
+  assert.equal(result.mapped, 6);
+  assert.equal(result.mappedMajor, 2);
+  assert.equal(result.major, 3);
+  const [app, lib] = result.files;
+  assert.equal(app.source, "a");
+  assert.equal(lib.pairs.length, 0);
+  assert.equal(app.pages.length, 3);
+  assert.deepEqual(app.ranges, [
+    { start: 2, end: 3 },
+    { start: 4, end: 6 },
+  ]);
+  assert.equal(app.pairs[0].elapsed, 4);
+  const page = app.pairs[0].from;
+  assert.deepEqual([...page.exact], ["exact"]);
+  assert.deepEqual([...page.neighbors], ["near"]);
+  assert.equal(page.instruction.time, 2);
+  assert.equal(page.major, 1);
+  assert.equal(page.faults, 3);
+});
+
+test("adjacent code pages form one group regardless of touch order, ranked by elapsed time", () => {
+  const result = analyze(
+    [10, 12, 11, 20, 2].map((page, i) =>
+      touch("a", page, [0, 1, 2, 4, 4.25][i], { isCode: true }),
+    ),
+  );
+  assert.deepEqual(
+    result.files[0].pairs.map((p) => [p.distance, p.elapsed]),
+    [
+      [18, 0.25],
+      [9, 2],
+    ],
+  );
+});
+
+test("cache ranges overlap and repeat without counting a page or I/O twice", () => {
+  const cache = [
+    [5, 3],
+    [3, 3],
+    [5, 3],
+    [8, 1],
+    [11, 1048576],
+    ["", 1],
+    [1, 0],
+  ].map(([page_index, page_count]) => ({
+    file_name: "a",
+    page_index,
+    page_count,
+  }));
+  const [file] = analyze([touch("a", 4, 0)], cache).files;
+  assert.deepEqual(file.cache, [
+    { start: 3, end: 9 },
+    { start: 11, end: 1048587 },
+  ]);
+  assert.equal(file.cached, 1048582);
+  assert.equal(file.major, 0);
+  assert.equal(file.pages.length, 1);
+});
+
+test("iOS uses only file page-ins and hits, with no code inference from a stack", () => {
+  const events = [
+    "Zero Fill",
+    "Copy On Write",
+    "Page Cache Hit",
+    "File Backed Page In",
+  ].map((op, i) =>
+    touch("a", i, i, {
+      major: i === 3,
+      detail: { "VM operation": op },
+      stack: [{ label: "main" }],
+    }),
+  );
+  const [file] = analyze(events).files;
+  assert.deepEqual(
+    file.pages.map((p) => p.index),
+    [2, 3],
+  );
+  assert.equal(file.major, 1);
+  assert.equal(file.code.length, 0);
+  assert.deepEqual(analyze([]).files, []);
+});

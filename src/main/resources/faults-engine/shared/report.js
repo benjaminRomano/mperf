@@ -269,6 +269,9 @@ function update() {
           sourceInfo(e.source).label,
           e.stack,
           e.detail,
+          e.code,
+          e.pageCode,
+          e.attribution,
         ])
           .toLowerCase()
           .includes(query)),
@@ -643,6 +646,9 @@ function selectFault(e) {
     Thread: e.thread,
     "Capture sequence": e.id,
     ...e.detail,
+    "Location evidence": e.attribution || "",
+    "Code at fault offset": (e.code || []).join("; "),
+    "Code on page": (e.pageCode || []).join("; "),
   };
   $("detail").innerHTML =
     '<dl class="detail-grid">' +
