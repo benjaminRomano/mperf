@@ -4,11 +4,11 @@ import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 plugins {
-    kotlin("jvm") version "2.4.10"
-    id("com.google.protobuf") version "0.10.0"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    kotlin("jvm") version "2.5.0"
+    id("com.google.protobuf") version "0.10.1"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
     id("com.gradleup.shadow") version "9.6.1"
-    id("me.champeau.jmh") version "0.7.3"
+    id("me.champeau.jmh") version "0.7.4"
     application
 }
 
@@ -30,11 +30,10 @@ val mockitoAgent = configurations.create("mockitoAgent")
 val integrationProperties = providers.systemPropertiesPrefixedBy("mperf.integration.").get()
 
 dependencies {
-    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.4.10"))
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.5.0"))
     implementation("com.github.ajalt.clikt:clikt:5.1.0")
     implementation("com.github.ajalt.clikt:clikt-markdown:5.1.0")
-    implementation("com.google.protobuf:protobuf-kotlin:4.36.0")
-    implementation("com.google.protobuf:protobuf-java:4.36.0")
+    implementation("com.google.protobuf:protobuf-kotlin:4.37.0")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.22.2")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.22.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
@@ -53,7 +52,7 @@ dependencies {
 kotlin { jvmToolchain(21) }
 
 protobuf {
-    protoc { artifact = "com.google.protobuf:protoc:4.36.0" }
+    protoc { artifact = "com.google.protobuf:protoc:4.37.0" }
     generateProtoTasks { all().forEach { it.builtins { id("kotlin") } } }
 }
 
