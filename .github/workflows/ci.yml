@@ -113,11 +113,7 @@ jobs:
           if ! xcodebuild -checkFirstLaunchStatus; then
             sudo xcodebuild -runFirstLaunch
           fi
-          udid="$(xcrun simctl list devices available --json | jq -er '
-            [.devices | to_entries[] | select(.key | contains(".iOS-"))
-              | {version: (.key | split(".iOS-")[1] | split("-") | map(tonumber)),
-                 phone: first(.value[] | select(.name | startswith("iPhone")))}]
-            | max_by(.version).phone.udid')"
+          udid="$(scripts/select-ios-simulators.sh newest)"
           echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid" || xcrun simctl bootstatus "$udid"
 
