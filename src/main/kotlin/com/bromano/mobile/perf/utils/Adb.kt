@@ -3,6 +3,8 @@ package com.bromano.mobile.perf.utils
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 
 private const val ANDROID_N_SDK_VERSION = 24
@@ -114,22 +116,10 @@ class Adb(
 
     fun isRunning(packageName: String): Boolean =
         if (sdkVersion >= ANDROID_N_SDK_VERSION) {
-            shell("pidof $packageName", ignoreErrors = true).isNotEmpty()
+            shellResult("pidof ${shellQuote(packageName)}", check = false).stdout.trim().isNotEmpty()
         } else {
             shell("ps", ignoreErrors = true).contains(packageName)
         }
-
-    /**
-     * Get pid of package
-     *
-     * Note: Run with root if applicable to ensure processes started with root are discoverable (e.g. simpleperf)
-     *
-     * @return null if process is not found
-     */
-    fun pidof(processName: String): String? =
-        shell("pidof $processName", withRoot = true, ignoreErrors = true)
-            .split("\\s+".toRegex())
-            .firstOrNull { it.isNotBlank() }
 
     fun deleteSystemSetting(property: String): String = shell("settings delete system $property")
 
@@ -162,6 +152,10 @@ class Adb(
         try {
             run("pull", remote, temporary.toString(), timeout = Duration.ofMinutes(10))
             check(Files.size(temporary) == size) { "Incomplete capture: expected $size bytes from $remote" }
+            // adb can apply the device file mode to the local file, including for heap dumps.
+            Files
+                .getFileAttributeView(temporary, PosixFileAttributeView::class.java)
+                ?.setPermissions(PosixFilePermissions.fromString("rw-------"))
             prepare(temporary)
             Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
         } finally {
@@ -169,27 +163,11 @@ class Adb(
         }
     }
 
-    fun pull(
-        remotePath: String,
-        localPath: String,
-    ) {
-        runCommand("pull ${quoteArgument(remotePath)} ${quoteArgument(localPath)}")
-    }
-
     fun push(
         localPath: String,
         remotePath: String,
     ) {
         runCommand("push ${quoteArgument(localPath)} ${quoteArgument(remotePath)}")
-    }
-
-    fun delete(
-        path: String,
-        force: Boolean = false,
-        ignoreErrors: Boolean = true,
-    ) {
-        // TODO: Check for existence before attempting to delete to avoid stderr message
-        shell("rm${if (force) " -f" else ""} \"$path\"", ignoreErrors = ignoreErrors)
     }
 
     fun ls(path: String): List<String> = ls(path, ignoreErrors = false)
@@ -232,9 +210,10 @@ class Adb(
      * @return the resolved activity string, or null if none is found
      */
     fun resolveLaunchableActivity(packageName: String): String? {
-        val output = shell("cmd package resolve-activity --brief $packageName", ignoreErrors = true)
+        val output = shellResult("cmd package resolve-activity --brief ${shellQuote(packageName)}", check = false).stdout
         val resolved =
             output
+                .trimEnd()
                 .lines()
                 .lastOrNull()
                 ?.trim()

@@ -511,7 +511,8 @@ Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM te
 
 ### CI compatibility and failure evidence
 
-Normal PR checks retain the single API 37 emulator and iOS Simulator jobs. A separate **Android compatibility**
+PR checks run Android 17 (API 37) and boot the newest available iPhone Simulator while Gradle prepares.
+CI retries the fixture build once on an HTTP 429 from a dependency repository, before installing either APK. A separate **Android compatibility**
 workflow runs weekly and on manual dispatch: API 29, 33, 35, and 36 with 4 KB kernel pages. Each run checks the device's
 actual API level, `getconf PAGE_SIZE`, and `/proc/self/smaps` kernel page size before installing fixtures;
 a missing image or mismatched page size fails visibly instead of silently reducing coverage. This matrix tests capture
