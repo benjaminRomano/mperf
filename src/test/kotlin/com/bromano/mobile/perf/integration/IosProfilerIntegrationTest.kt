@@ -21,6 +21,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeBytes
+import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -121,18 +122,33 @@ class IosProfilerIntegrationTest {
             val query =
                 """
                 WITH fixture AS (
-                    SELECT CAST(read_file_offset AS INTEGER) AS offset, read_section, read_section_is_code
+                    SELECT CAST(read_file_offset AS INTEGER) / $pageSize AS page, read_section, read_section_is_code,
+                           read_page_has_code, read_page_code_json AS symbols
                     FROM page_fault_events WHERE read_file LIKE '%/Startup.dylib' AND read_file_offset != ''
+                ), code AS (
+                    SELECT page, symbols FROM fixture
+                    WHERE read_section = '__TEXT,__text' AND read_section_is_code = 'true' AND read_page_has_code = 'true'
                 )
-                SELECT COUNT(*), COUNT(DISTINCT pid), MIN(pid),
-                       (SELECT MAX(offset) - MIN(offset) > $pageSize FROM fixture
-                        WHERE read_section = '__TEXT,__text' AND read_section_is_code = 'true'),
-                       EXISTS(SELECT 1 FROM fixture WHERE read_section = '__TEXT,__const' AND read_section_is_code = 'false')
+                SELECT COUNT(*) AS events, COUNT(DISTINCT pid) AS processes, MIN(pid) AS pid,
+                       (SELECT MIN(page) FROM code WHERE instr(symbols, '"_fixtureStartup"')) AS startup,
+                       (SELECT MIN(page) FROM code WHERE instr(symbols, '"_fixtureLookup"')) AS lookup,
+                       (SELECT COUNT(*) FROM fixture WHERE read_section = '__TEXT,__const'
+                        AND read_section_is_code = 'false' AND read_page_has_code = 'false' AND symbols = '[]') AS data
                 FROM page_fault_events
                 """.trimIndent()
             val database = output.resolve("page_faults.sqlite")
-            val summary = shell.runArguments(listOf("sqlite3", "-readonly", database.toString(), query)).stdout.trim()
-            assertEquals("$count|1|$pid|1|1", summary, "Expected target-only events for code and data pages of Startup.dylib")
+            val rows = shell.runArguments(listOf("sqlite3", "-readonly", "-json", database.toString(), query)).stdout
+            val summary = JsonParser.parseString(rows).asJsonArray.single().asJsonObject
+            assertEquals(count, summary["events"].asInt)
+            assertEquals(1, summary["processes"].asInt)
+            assertEquals(pid, summary["pid"].asLong)
+            assertTrue(summary["data"].asInt > 0, "Expected data pages without code in Startup.dylib")
+            val startup = summary["startup"]
+            val lookup = summary["lookup"]
+            assertTrue(
+                !startup.isJsonNull && !lookup.isJsonNull && abs(startup.asLong - lookup.asLong) > 1,
+                "Expected nonadjacent pages for fixtureStartup and fixtureLookup in Startup.dylib. Got $summary",
+            )
         }
     }
 
