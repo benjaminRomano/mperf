@@ -37,3 +37,25 @@ includes other host processes. The manual workflow keeps these captures off arti
 Before profiling a physical iPhone, run `scripts/check-ios-device.sh "$IOS_DEVICE_UDID" "$BUNDLE_ID"` on a Mac
 with Xcode and jq. It checks that Instruments lists the paired device and that devicectl can find the installed app.
 It does not install an app, change device settings or start a recording.
+
+## Offline startup analysis and performance budgets
+
+Run `scripts/test.sh replay`, `scripts/test.sh replay.android` or `scripts/test.sh replay.ios` on macOS or Linux
+with JDK 21, Python 3.9+ and SQLite. Android uses the pinned native Perfetto processor, downloaded on first use.
+No device or Xcode is needed. To check an installed launcher, run
+`python3 scripts/test-replay.py /path/to/mperf --benchmark`.
+
+The inputs in `src/test/resources/golden` are synthetic. They contain no device recordings or user paths.
+
+* Android pairs a Perfetto-readable systrace startup span with 4 KiB mapping data and timestamped faults.
+  The APK stores the 512-byte DEX from `AndroidParityTest.dex()` followed by 16 KiB of zero-filled resources.
+  A fault at offset 377 is in `example.Startup.start`. The report must exclude another PID and a fault at
+  the first frame cutoff.
+* iOS uses Instruments VM XML with repeated references and a 1 KiB Mach-O image from `IosMachOTest.machoFixture()`.
+  The code and constant share a 16 KiB page. Only the code offset should receive an exact symbol.
+  Neither fixture binary is a runnable app.
+
+The first replay checks the report and primes the native tool cache. CI then replays 3,072 events per platform.
+Each packaged invocation must finish in 12 seconds with at most 640 MiB peak RSS and a 10 MiB HTML report.
+Wall time includes JVM startup and report generation. Peak RSS is the process high-water mark reported by
+`wait4`. These limits catch large regressions on shared hosts. Compare multiple local runs for smaller changes.

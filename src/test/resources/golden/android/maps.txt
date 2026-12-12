@@ -1,0 +1,2 @@
+10000-20000 r-xp 00000000 08:01 42 /data/app/test.app-alpha/base.apk
+20000-30000 rw-p 00000000 00:00 0 [anon:heap]

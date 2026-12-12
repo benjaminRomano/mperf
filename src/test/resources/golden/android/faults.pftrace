@@ -1,0 +1,10 @@
+# tracer: nop
+#
+#           TASK-PID    TGID CPU#  ||||    TIMESTAMP  FUNCTION
+#              | |       |    |    ||||       |         |
+   system_server-100   (  100) [000] .... 1.000000: tracing_mark_write: S|100|launching: test.app|1
+        test.app-42    (   42) [001] .... 1.000100: tracing_mark_write: B|42|bindApplication
+        test.app-42    (   42) [001] .... 1.010000: tracing_mark_write: E|42
+        test.app-42    (   42) [001] .... 1.020000: tracing_mark_write: B|42|activityResume
+        test.app-42    (   42) [001] .... 1.030000: tracing_mark_write: E|42
+   system_server-100   (  100) [000] .... 1.100000: tracing_mark_write: F|100|launching: test.app|1

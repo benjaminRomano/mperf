@@ -1,0 +1,20 @@
+<trace-query-result><node>
+  <row>
+    <start-time>1000000</start-time><duration>100</duration><vm-op fmt="File Backed Page In">1</vm-op>
+    <address>8589935120</address><size-in-bytes id="size">16384</size-in-bytes>
+    <thread id="main" fmt="Main"><tid>7</tid></thread><process id="app" fmt="Example (42)"><pid>42</pid></process>
+    <tagged-backtrace id="stack"><backtrace><frame name="launch" addr="0x200000210">
+      <binary name="Example" path="/apps/Example.app/Example" UUID="12345678-1234-5678-9ABC-DEF012345678" arch="arm64" load-addr="0x200000000"/>
+    </frame></backtrace></tagged-backtrace>
+  </row>
+  <row>
+    <start-time>2000000</start-time><duration>150</duration><vm-op fmt="Page Cache Hit">2</vm-op>
+    <address>8589935248</address><size-in-bytes ref="size"/>
+    <thread ref="main"/><process ref="app"/><tagged-backtrace ref="stack"/>
+  </row>
+  <row>
+    <start-time>3000000</start-time><duration>50</duration><vm-op fmt="Zero Fill">3</vm-op>
+    <address>123</address><size-in-bytes ref="size"/>
+    <thread ref="main"/><process fmt="Another (43)"><pid>43</pid></process><tagged-backtrace ref="stack"/>
+  </row>
+</node></trace-query-result>
