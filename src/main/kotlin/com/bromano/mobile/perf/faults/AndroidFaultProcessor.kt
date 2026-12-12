@@ -75,7 +75,7 @@ internal class AndroidFaultProcessor {
                 WHERE (severity IN ('error', 'data_loss') OR name = 'perf_cpu_lost_records') AND value != 0
                 ORDER BY name, source;
                 """.trimIndent(),
-            ).partition { sampling && it["name"] == "perf_cpu_lost_records" }
+            ).partition { sampling && it["name"] in setOf("perf_cpu_lost_records", "perf_samples_skipped") }
         require(traceFailures.isEmpty()) {
             "Perfetto trace integrity failures: ${traceFailures.joinToString { "${it["name"]}=${it["value"]}" }}"
         }
@@ -92,8 +92,10 @@ internal class AndroidFaultProcessor {
             )
 
         if (sampling) {
-            val lost = sampleLoss.sumOf { it.getValue("value").toLong() }
-            AndroidCpuSamples.export(metadata, pid, startup, lost) { query(trace, it) }
+            fun count(name: String) = sampleLoss.filter { it["name"] == name }.sumOf { it.getValue("value").toLong() }
+            AndroidCpuSamples.export(metadata, pid, startup, count("perf_cpu_lost_records"), count("perf_samples_skipped")) {
+                query(trace, it)
+            }
         }
         val pageSize = (metadata["page_size"] as Number).toLong()
         val snapshot = parseMaps(Files.readString(output.resolve("maps.txt")))

@@ -14,20 +14,23 @@ class AndroidCpuSamplesTest {
     private val startup = AndroidFaultProcessor.Startup(3, 100, 200, "cold", 200, "first_frame")
 
     @Test fun `cold fault sampling is scoped and batched`() {
-        val config = AndroidCpuSamples.config("com.example.app")
+        val config = AndroidCpuSamples.config("com.example.app", 4096)
         assertTrue("target_cmdline: \"com.example.app\"" in config)
         assertTrue("frequency: 100" in config)
-        assertTrue("ring_buffer_read_period_ms: 500" in config)
-        assertTrue("ring_buffer_pages: 1024" in config)
+        assertTrue("ring_buffer_read_period_ms: 1000" in config)
+        assertTrue("ring_buffer_pages: 2048" in config)
+        assertTrue("remote_descriptor_timeout_ms: 1000" in config)
+        assertTrue("ring_buffer_pages: 512" in AndroidCpuSamples.config("com.example.app", 16384))
     }
 
     @Test fun `unavailable stacks and device loss warn without inventing target samples`() {
         val metadata = mutableMapOf<String, Any?>("warnings" to listOf("existing"))
-        repeat(2) { AndroidCpuSamples.export(metadata, 42, startup, 11) { emptyList() } }
+        repeat(2) { AndroidCpuSamples.export(metadata, 42, startup, lost = 11, skipped = 17) { emptyList() } }
         assertEquals(11L, metadata["cpu_lost_records"])
+        assertEquals(17L, metadata["cpu_skipped_samples"])
         assertEquals(emptyList<Any>(), metadata["cpu_samples"])
         val warnings = metadata["warnings"] as List<*>
-        assertEquals(3, warnings.size)
+        assertEquals(4, warnings.size)
         assertTrue(warnings.any { "device-wide" in it.toString() })
         assertTrue(warnings.any { "No named CPU stacks" in it.toString() })
     }
