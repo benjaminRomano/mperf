@@ -107,6 +107,7 @@ const metricLabels = {
   timingMs:'Independent timing', startupMs:'Traced startup', pages:'App pages', codePages:'Code pages',
   appPageIns:platform === 'ios' ? 'App page-ins' : 'App major faults',
   codeJumps:'Code region jumps', jumpBytes:'Jump distance', namedFrames:'Named CPU frames',
+  residentPages:'Pre-launch resident pages', cpuLostRecords:'Device CPU records lost', cpuSkippedSamples:'Device CPU samples skipped',
   appCacheHits:'App cache hits', cachePages:'Cache insertions', systemReadBytes:'System read requests',
   mainIoWaitMs:'Main thread I/O wait', totalPageIns:platform === 'ios' ? 'All page-ins' : 'All major faults'
 }

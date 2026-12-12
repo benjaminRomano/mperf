@@ -135,6 +135,11 @@ internal fun analyzeStartup(
             if (conflicts.isNotEmpty()) add("Exploratory only. Different settings include ${conflicts.joinToString()}.")
             if (all.any { it.binaries.isEmpty() }) add("Missing binary identity. Verify that repeated runs use the same build.")
             if (all.any { it.settings["target_kind"] == "simulator" }) add("Simulator storage activity reflects the Mac host.")
+            val warm = all.count { (it.metrics["residentPages"] ?: 0.0) > 0 }
+            if (warm > 0) add("Partially warm cache in $warm of ${all.size} launches. Check pre-launch residency before comparing builds.")
+            if (all.any { (it.metrics["cpuLostRecords"] ?: 0.0) > 0 || (it.metrics["cpuSkippedSamples"] ?: 0.0) > 0 }) {
+                add("Perfetto lost or skipped CPU samples on the device. Startup stacks may be incomplete.")
+            }
             if (all.any { it.settings["procedure"] == "none" }) add("Cache state was uncontrolled.")
             if (all.any { it.settings["cpu_sampling"] == "true" && it.samples.isEmpty() }) {
                 add("Some launches have no named CPU stacks. Their faults contribute no profile suggestions.")

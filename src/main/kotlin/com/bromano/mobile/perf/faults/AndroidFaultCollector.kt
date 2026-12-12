@@ -145,10 +145,15 @@ internal class AndroidFaultCollector(
             (metadata["mapped_apk_reclaim"] as MutableList<Map<String, Any?>>).add(diagnostic)
             diagnostic["warning"]?.let { warnings(metadata).add(it.toString()) }
         }
-        reclaim("after_drop")
-        residency += residency(adb, targets, "after_drop", apkPaths)
-        writeResidency(request.output, residency)
-        verifyResidency(metadata, request.output, residency, "after_drop", request.maxResidentPages)
+
+        fun checkEviction(phase: String) {
+            reclaim(phase)
+            val rows = residency(adb, targets, phase, apkPaths)
+            residency += rows
+            writeResidency(request.output, residency)
+            verifyResidency(metadata, request.output, rows, phase, request.maxResidentPages)
+        }
+        checkEviction("after_drop")
 
         val traceName = "afv_${ProcessHandle.current().pid()}_${System.currentTimeMillis()}"
         val remoteTrace = "/data/misc/perfetto-traces/$traceName.pftrace"
@@ -179,10 +184,7 @@ internal class AndroidFaultCollector(
                 collectorFileCommand(adb, "--evict", added.sorted())
             }
             targets = currentTargets
-            reclaim("before_launch")
-            residency += residency(adb, targets, "before_launch", apkPaths)
-            writeResidency(request.output, residency)
-            verifyResidency(metadata, request.output, residency, "before_launch", request.maxResidentPages)
+            checkEviction("before_launch")
 
             val launch = adb.shell("am start -W -n ${quote(activity)}")
             Files.writeString(request.output.resolve("launch.txt"), launch.stdout)
@@ -586,11 +588,10 @@ internal class AndroidFaultCollector(
     private fun verifyResidency(
         metadata: MutableMap<String, Any?>,
         output: Path,
-        rows: List<Map<String, Any?>>,
+        phaseRows: List<Map<String, Any?>>,
         phase: String,
         limit: Int,
     ) {
-        val phaseRows = rows.filter { it["phase"] == phase }
         require(phaseRows.isNotEmpty()) { "No cache-residency evidence for $phase" }
         val resident = phaseRows.sumOf { it["resident_pages"] as Long }
         metadata["cache_verification"] =
@@ -604,7 +605,10 @@ internal class AndroidFaultCollector(
         if (resident > limit) {
             metadata["capture_status"] = "cache_verification_failed"
             Json.write(output.resolve("capture_metadata.json"), metadata)
-            error("Page-cache eviction verification failed at $phase: $resident resident pages exceeds $limit")
+            error(
+                "Page-cache eviction failed at $phase. Found $resident resident pages, limit $limit. " +
+                    "For an exploratory run, explicitly allow partially warm pages with --max-resident-pages $resident.",
+            )
         }
         metadata["capture_status"] = "cache_verified_$phase"
         Json.write(output.resolve("capture_metadata.json"), metadata)

@@ -128,6 +128,20 @@ internal class StartupAnalysisTest {
         assertFailsWith<IllegalArgumentException> { readTimings(file) }
     }
 
+    @Test fun `warn about partially warm launches and CPU loss even when the median is zero`() {
+        val cold = run("a", 1).copy(metrics = mapOf("residentPages" to 0.0))
+        val warm = run("c", 1).copy(metrics = mapOf("residentPages" to 3.0, "cpuSkippedSamples" to 1.0))
+        val report = analyzeStartup(listOf(cold, cold.copy(id = "b"), warm))
+        assertEquals(
+            0.0,
+            report.baseline.metrics
+                .getValue("residentPages")
+                .median,
+        )
+        assertTrue(report.warnings.any { "1 of 3" in it })
+        assertTrue(report.warnings.any { "skipped" in it })
+    }
+
     @Test fun `compare without devices and preserve existing output`(
         @TempDir root: Path,
     ) {

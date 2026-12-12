@@ -13,6 +13,10 @@ ART compilation state. Omit `--compilation as-is` to request and verify the defa
 mperf startup --platform android -p com.example.app --runs 5 --compilation as-is -o session
 ```
 
+The default limit is zero resident pages. Shared APK mappings can leave some pages resident on later
+launches. Use `--max-resident-pages N` only if partially warm captures are acceptable. Check the
+residency range and warnings under **Measurements and I/O context** before comparing runs.
+
 For iOS, build an app for the selected Simulator and boot it in Xcode. This example installs the app and
 leaves the Mac's cache untouched. Storage activity reflects the host and the raw trace can include other
 processes. The default `auto` policy attempts a host-wide cache purge on Simulator.
