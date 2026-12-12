@@ -1,7 +1,12 @@
+import {appendFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 
-const requiredJobs = ["Build (Gradle, JDK 21)", "Android emulator integration", "iOS Simulator integration"];
+const requiredJobs = {
+  host: "Build (Gradle, JDK 21)",
+  android: "Android emulator integration",
+  ios: "iOS Simulator integration",
+};
 
 export function validateRun(run, sha) {
   if (run?.head_sha !== sha || run.head_branch !== "main" || run.event !== "push") {
@@ -9,15 +14,20 @@ export function validateRun(run, sha) {
   }
 }
 
-export function validateJobs(jobs) {
-  for (const name of requiredJobs) {
+export function validateJobs(jobs, rerunSkipped = false) {
+  const retry = {android: false, ios: false};
+  for (const [platform, name] of Object.entries(requiredJobs)) {
     const history = jobs.filter(job => job.name === name);
     const latestAttempt = Math.max(0, ...history.map(job => job.run_attempt));
     const matches = history.filter(job => job.run_attempt === latestAttempt);
-    if (matches.length !== 1 || matches[0].status !== "completed" || matches[0].conclusion !== "success") {
+    const job = matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
+    if (platform !== "host" && rerunSkipped && job?.conclusion === "skipped") {
+      retry[platform] = true;
+    } else if (job?.conclusion !== "success") {
       throw new Error("Required source CI job did not pass: " + name);
     }
   }
+  return retry;
 }
 
 function gh(...args) {
@@ -41,7 +51,9 @@ function main() {
   // never let an older success mask a newer failure, and include paginated attempt history.
   const pages = gh("api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, "--paginate", "--slurp");
   const jobs = pages.flatMap(page => page.jobs);
-  validateJobs(jobs);
+  const rerunSkipped = process.argv[3] === "--rerun-skipped";
+  const {android, ios} = validateJobs(jobs, rerunSkipped);
+  if (rerunSkipped) appendFileSync(process.env.GITHUB_OUTPUT, `android=${android}\nios=${ios}\n`);
   console.log("Verified source CI:", completed.html_url);
 }
 

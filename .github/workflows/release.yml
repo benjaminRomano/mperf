@@ -12,9 +12,15 @@ permissions:
   attestations: write
 
 jobs:
-  build-and-release:
+  source:
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      android: ${{ steps.ci.outputs.android }}
+      ios: ${{ steps.ci.outputs.ios }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - name: Checkout
@@ -36,9 +42,27 @@ jobs:
           fi
 
       - name: Verify source CI
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/check-source-ci.mjs "$GITHUB_SHA"
+        run: node scripts/check-source-ci.mjs "$GITHUB_SHA" --rerun-skipped
+
+  device-checks:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      android: ${{ needs.source.outputs.android != 'false' }}
+      ios: ${{ needs.source.outputs.ios != 'false' }}
+
+  build-and-release:
+    needs: device-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify runner tools
         run: |

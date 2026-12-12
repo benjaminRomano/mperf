@@ -24,3 +24,35 @@ test("release accepts only the exact main push and all required successful jobs"
   assert.throws(() => validateJobs([...jobs, {...failed, run_attempt: 2}]));
   assert.throws(() => validateJobs([...jobs, {...jobs[2], run_attempt: undefined}]));
 });
+
+test("release must rerun exactly the skipped device checks and never ignore failures", async () => {
+  const {validateJobs} = await modulePromise;
+  const jobs = ["Build (Gradle, JDK 21)", "Android emulator integration", "iOS Simulator integration"]
+    .map(name => ({name, status: "completed", conclusion: "success", run_attempt: 1}));
+  assert.deepEqual(validateJobs(jobs, true), {android: false, ios: false});
+  jobs[2].conclusion = "skipped";
+  assert.deepEqual(validateJobs(jobs, true), {android: false, ios: true});
+  jobs[1].conclusion = "skipped";
+  assert.deepEqual(validateJobs(jobs, true), {android: true, ios: true});
+  for (const conclusion of ["cancelled", "failure", null]) {
+    assert.throws(() => validateJobs([jobs[0], {...jobs[1], conclusion}, jobs[2]], true));
+  }
+  assert.throws(() => validateJobs([{...jobs[0], conclusion: "skipped"}, ...jobs.slice(1)], true));
+  assert.throws(() => validateJobs(jobs.slice(0, 2), true));
+});
+
+test("CI scopes only known platform changes and defaults to both for shared or unknown code", async () => {
+  const {deviceJobs, changedJobs} = await import("../../../scripts/ci-scope.mjs");
+  const root = "src/main/kotlin/com/bromano/mobile/perf/";
+  const android = root + "faults/AndroidFaultCollector.kt";
+  const ios = root + "commands/ios/IosStartCommand.kt";
+  const both = {android: true, ios: true};
+  assert.deepEqual(deviceJobs(["docs/cli.md", "README.md"]), {android: false, ios: false});
+  assert.deepEqual(deviceJobs([android, "integration-fixtures/android/install.sh", "docs/cli.md"]), {android: true, ios: false});
+  assert.deepEqual(deviceJobs([ios, "src/test/resources/ios-fixture/main.m"]), {android: false, ios: true});
+  assert.deepEqual(deviceJobs([ios, android]), both);
+  for (const path of [root + "Main.kt", "build.gradle.kts", "scripts/test.sh", "src/main/resources/faults-engine/shared/layout.js", "new code"]) {
+    assert.deepEqual(deviceJobs([path]), both);
+  }
+  for (const base of [undefined, "", "0".repeat(40), "invalid"]) assert.deepEqual(changedJobs(base), both);
+});
