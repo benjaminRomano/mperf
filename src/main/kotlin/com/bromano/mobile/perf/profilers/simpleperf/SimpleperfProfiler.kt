@@ -2,22 +2,16 @@ package com.bromano.mobile.perf.profilers.simpleperf
 
 import com.bromano.mobile.perf.SimpleperfOptions
 import com.bromano.mobile.perf.profilers.Profiler
-import com.bromano.mobile.perf.profilers.buildBenchmarkInstrumentationCommand
-import com.bromano.mobile.perf.profilers.findNewBenchmarkOutput
-import com.bromano.mobile.perf.profilers.validateBenchmarkInstrumentationOutput
 import com.bromano.mobile.perf.tools.SimpleperfTools
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
 import com.bromano.mobile.perf.utils.Shell
 import com.bromano.mobile.perf.utils.shellQuote
-import com.github.ajalt.clikt.core.PrintMessage
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 import kotlin.io.path.createTempFile
-
-private const val BENCHMARK_STACK_SAMPLING_MODE = "StackSampling"
 
 /**
  * Collects a simpleperf profile on-device and converts it to a Gecko profile on the host.
@@ -147,46 +141,5 @@ class SimpleperfProfiler(
         } finally {
             Files.deleteIfExists(uncompressedProfile)
         }
-    }
-
-    override fun executeTest(
-        packageName: String,
-        instrumentationRunner: String,
-        testCase: String,
-        output: Path,
-    ) {
-        Logger.info("Running performance test: $testCase")
-
-        val outputDir = adb.getDirUsableByAppAndShell(instrumentationRunner.substringBefore("/"))
-        val filesBeforeRun = adb.ls(outputDir, ignoreErrors = true).toSet()
-        val instrumentationOutput =
-            adb.shell(
-                buildBenchmarkInstrumentationCommand(
-                    instrumentationRunner = instrumentationRunner,
-                    testCase = testCase,
-                    outputDirectory = outputDir,
-                    arguments =
-                        linkedMapOf(
-                            "androidx.benchmark.suppressErrors" to "EMULATOR",
-                            "androidx.benchmark.dryRunMode.enable" to "true",
-                            "androidx.benchmark.profiling.mode" to BENCHMARK_STACK_SAMPLING_MODE,
-                        ),
-                ),
-            )
-        validateBenchmarkInstrumentationOutput(instrumentationOutput)
-
-        Logger.info("Test complete. Pulling trace...")
-
-        val trace =
-            findNewBenchmarkOutput(
-                instrumentationOutput = instrumentationOutput,
-                filesBeforeRun = filesBeforeRun,
-                filesAfterRun = adb.ls(outputDir),
-                outputDirectory = outputDir,
-                matches = { it.endsWith(".perfetto-trace") },
-            )
-                ?: throw PrintMessage("No simpleperf trace found by instrumentation test in $outputDir", printError = true)
-
-        adb.pull(trace, output.toString())
     }
 }

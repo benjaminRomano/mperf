@@ -214,13 +214,4 @@ class InstrumentsProfilerTest {
         assertTrue(error.message!!.contains("could not be terminated"))
         verify(mockXcodeUtils).record(any<String>(), any<List<String>>(), any<String>(), any<String>(), isNull())
     }
-
-    @Test
-    fun `executeTest fails explicitly because Android instrumentation is unsupported`() {
-        val profiler = InstrumentsProfiler(mockXcodeUtils, InstrumentsProfilerOptions())
-
-        assertThrows(UnsupportedOperationException::class.java) {
-            profiler.executeTest("com.example.app", "runner", "test", Path.of("trace.trace"))
-        }
-    }
 }

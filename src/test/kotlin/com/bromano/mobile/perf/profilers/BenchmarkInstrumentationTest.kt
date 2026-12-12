@@ -3,81 +3,41 @@ package com.bromano.mobile.perf.profilers
 import com.github.ajalt.clikt.core.PrintMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 class BenchmarkInstrumentationTest {
     @Test
-    fun `build command includes explicit output directory and arguments`() {
-        val command =
-            buildBenchmarkInstrumentationCommand(
-                instrumentationRunner = "com.example.benchmark/androidx.test.runner.AndroidJUnitRunner",
-                testCase = "com.example.StartupBenchmark#startup",
-                outputDirectory = "/storage/emulated/0/Android/media/com.example.benchmark/",
-                arguments = linkedMapOf("androidx.benchmark.dryRunMode.enable" to "true"),
-            )
-
-        assertEquals(
-            "am instrument -w -r -e class \"com.example.StartupBenchmark#startup\" " +
-                "-e additionalTestOutputDir \"/storage/emulated/0/Android/media/com.example.benchmark/\" " +
-                "-e androidx.benchmark.dryRunMode.enable \"true\" " +
-                "com.example.benchmark/androidx.test.runner.AndroidJUnitRunner",
-            command,
-        )
-    }
-
-    @Test
-    fun `validation accepts successful instrumentation`() {
-        validateBenchmarkInstrumentationOutput("INSTRUMENTATION_CODE: -1")
-    }
-
-    @Test
-    fun `validation rejects crashes and missing completion codes`() {
-        assertThrows<PrintMessage> {
-            validateBenchmarkInstrumentationOutput("INSTRUMENTATION_RESULT: shortMsg=Process crashed.")
+    fun `accepts a completed test and rejects skipped failed and missing tests even with result code minus one`() {
+        val success = "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
+        validateBenchmarkInstrumentationOutput(success)
+        for (failure in listOf("FAILURES!!!", "INSTRUMENTATION_STATUS_CODE: -2", "INSTRUMENTATION_STATUS_CODE: -3")) {
+            val error = assertThrows<PrintMessage> { validateBenchmarkInstrumentationOutput("$failure\n$success") }
+            assertEquals(1, error.statusCode)
         }
-        assertThrows<PrintMessage> {
-            validateBenchmarkInstrumentationOutput("INSTRUMENTATION_STATUS_CODE: 0")
+        assertThrows<PrintMessage> { validateBenchmarkInstrumentationOutput("INSTRUMENTATION_CODE: -1") }
+        assertThrows<PrintMessage> { validateBenchmarkInstrumentationOutput("INSTRUMENTATION_STATUS_CODE: 0") }
+        assertThrows<PrintMessage> { validateBenchmarkInstrumentationOutput(success, exitCode = 1) }
+    }
+
+    @Test
+    fun `unwraps one AndroidX protobuf while leaving raw traces alone`(
+        @TempDir directory: Path,
+    ) {
+        val path = directory.resolve("output.perfetto-trace")
+        val bytes = byteArrayOf(10, 2, 8, 1)
+        ZipOutputStream(Files.newOutputStream(path)).use {
+            it.putNextEntry(ZipEntry("Trace_output.pb"))
+            it.write(bytes)
         }
-    }
-
-    @Test
-    fun `reported output path takes precedence over directory fallback`() {
-        val reported = "/storage/emulated/0/Android/media/com.example/new.perfetto-trace"
-        val output = "INSTRUMENTATION_RESULT: additionalTestOutputFile_trace=$reported"
-
-        assertEquals(
-            reported,
-            findNewBenchmarkOutput(
-                instrumentationOutput = output,
-                filesBeforeRun = setOf("old.perfetto-trace"),
-                filesAfterRun = listOf("old.perfetto-trace", "fallback.perfetto-trace"),
-                outputDirectory = "/output/",
-                matches = { it.endsWith(".perfetto-trace") },
-            ),
-        )
-    }
-
-    @Test
-    fun `fallback only returns an artifact created by this run`() {
-        assertEquals(
-            "/output/new.trace",
-            findNewBenchmarkOutput(
-                instrumentationOutput = "",
-                filesBeforeRun = setOf("stale.trace"),
-                filesAfterRun = listOf("stale.trace", "new.trace"),
-                outputDirectory = "/output/",
-                matches = { it.endsWith(".trace") },
-            ),
-        )
-        assertNull(
-            findNewBenchmarkOutput(
-                instrumentationOutput = "",
-                filesBeforeRun = setOf("stale.trace"),
-                filesAfterRun = listOf("stale.trace"),
-                outputDirectory = "/output/",
-                matches = { it.endsWith(".trace") },
-            ),
-        )
+        repeat(2) {
+            unpackPerfettoTrace(path)
+            assertContentEquals(bytes, Files.readAllBytes(path))
+        }
     }
 }

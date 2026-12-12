@@ -136,7 +136,7 @@
 | Name | Description |
 |---|---|
 | start | Run profiler over an arbitrary app session |
-| collect | Collect performance data over single iteration of a performance test |
+| collect | Capture a Macrobenchmark test on Android |
 
 ### start
 **Options**
@@ -168,13 +168,7 @@
 | --device, -d | text | Device serial |
 | --test, -t | text | Performance test to run |
 | --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
-| --format, -f | (perfetto\|simpleperf\|method) | Profiler to use for collection |
-| --configPb | path | Perfetto binary config |
-| --no-sampling, --sampling |  | Sample target CPU stacks in the default Perfetto trace on API 33+ |
-| --simpleperfArgs | text | Custom options for simpleperf record command |
-| --symfs | path | Directory to find binaries with symbols and debug info [Simpleperf only] |
-| --mapping | path | Mapping file for simpleperf deobfuscation |
-| --no-show-art-frames, --show-art-frames |  | Show Android Runtime Frames |
-| --remove-method | text | Remove methods matched by provided regexes (e.g. "^io\.reactivex.$" |
+| --no-sampling, --sampling |  | Request CPU stack samples on API 33+ |
+| --format, -f | (perfetto\|simpleperf\|method) | Macrobenchmark capture format |
 | --help, -h |  | Show this message and exit |
 

@@ -1,212 +1,104 @@
 package com.bromano.mobile.perf.commands.android
 
-import com.bromano.mobile.perf.AndroidConfig
 import com.bromano.mobile.perf.Config
-import com.bromano.mobile.perf.ProfilerOptionGroup
-import com.bromano.mobile.perf.profilers.ProfilerExecutor
-import com.bromano.mobile.perf.utils.ProfileViewer
-import com.bromano.mobile.perf.utils.Shell
+import com.bromano.mobile.perf.utils.CommandResult
+import com.bromano.mobile.perf.utils.FakeShell
+import com.bromano.mobile.perf.utils.ProfileOpener
 import com.github.ajalt.clikt.core.parse
+import com.github.ajalt.clikt.testing.test
 import org.junit.jupiter.api.Test
-import org.mockito.kotlin.any
-import org.mockito.kotlin.anyOrNull
-import org.mockito.kotlin.doReturn
-import org.mockito.kotlin.eq
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class AndroidCollectCommandTest {
-    @Test
-    fun `uses fully qualified test when provided`() {
-        val device = "device-1"
-        val pkg = "com.example.app"
-        val instr = "com.example.app.test/androidx.test.runner.AndroidJUnitRunner"
-        val fqTest = "com.example.bench.MyBenchmark#startup"
+    @TempDir
+    lateinit var directory: Path
 
-        val shell =
-            mock<Shell> {
-                on {
-                    runCommand(
-                        command = eq("adb -s $device shell am instrument -r -w -e log true -e logOnly true $instr"),
-                        ignoreErrors = any(),
-                    )
-                } doReturn (
-                    """
-                    INSTRUMENTATION_STATUS: class=com.example.bench.MyBenchmark
-                    INSTRUMENTATION_STATUS: test=startup
-                    INSTRUMENTATION_STATUS_CODE: 1
-                    INSTRUMENTATION_CODE: -1
-                    """.trimIndent()
-                )
-                // When only one test is available, selection should return that test
-                on { selectChoice(eq(listOf(fqTest)), anyOrNull()) } doReturn fqTest
+    private val shell =
+        object : FakeShell() {
+            override fun selectChoice(
+                choices: List<String>,
+                prompt: String?,
+            ): String = choices.last()
+        }.apply {
+            runCommandResponses["adb -s device shell getprop ro.build.version.sdk"] = "37"
+            runArgumentsHandler = { args, _, _ ->
+                val result =
+                    when {
+                        "pull" in args -> {
+                            Files.write(Path.of(args.last()), byteArrayOf(10, 0))
+                            ""
+                        }
+                        "-e logOnly" in args.last() ->
+                            listOf("First", "Second").joinToString("\n") {
+                                "INSTRUMENTATION_STATUS: class=$it\nINSTRUMENTATION_STATUS: test=startup"
+                            }
+                        args.last().startsWith("am instrument") -> "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
+                        args.last().startsWith("ls ") -> "capture.perfetto-trace"
+                        args.last().startsWith("stat ") -> "2"
+                        else -> ""
+                    }
+                CommandResult(0, result, "")
             }
+        }
 
-        var executed = false
-        val executor =
-            object : ProfilerExecutor {
-                override fun execute(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) = Unit
+    private val output get() = directory.resolve("my capture.pb")
 
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) {
-                    executed = true
-                    require(testCase == fqTest)
-                    require(output == Path.of("trace.pb"))
-                }
-            }
-
-        val cmd = AndroidCollectCommand(shell, Config(android = AndroidConfig(packageName = pkg)), executor)
-        cmd.parse(listOf("-d", device, "-p", pkg, "-i", instr, "-t", fqTest, "-o", "trace.pb"))
-        assertTrue(executed)
-
-        // Ensure we enumerated tests
-        verify(shell).runCommand(
-            command = eq("adb -s $device shell am instrument -r -w -e log true -e logOnly true $instr"),
-            ignoreErrors = any(),
-        )
-    }
-
-    @Test
-    fun `prompts selection when method name has multiple matches`() {
-        val device = "device-1"
-        val pkg = "com.example.app"
-        val instr = "com.example.app.test/androidx.test.runner.AndroidJUnitRunner"
-
-        val output =
-            """
-            INSTRUMENTATION_STATUS: class=com.example.bench.StartupBenchmark
-            INSTRUMENTATION_STATUS: test=startup
-            INSTRUMENTATION_STATUS_CODE: 1
-            INSTRUMENTATION_STATUS: class=com.example.bench2.StartupBenchmark
-            INSTRUMENTATION_STATUS: test=startup
-            INSTRUMENTATION_STATUS_CODE: 1
-            INSTRUMENTATION_CODE: -1
-            """.trimIndent()
-
-        val expectedChoices =
-            listOf(
-                "com.example.bench.StartupBenchmark#startup",
-                "com.example.bench2.StartupBenchmark#startup",
+    private fun collect(
+        test: String,
+        vararg options: String,
+    ) {
+        AndroidCollectCommand(shell, Config(), ProfileOpener(shell))
+            .parse(
+                listOf(
+                    "-p",
+                    "app",
+                    "-i",
+                    "benchmark/Runner",
+                    "-d",
+                    "device",
+                    "-t",
+                    test,
+                    "-o",
+                    output.toString(),
+                    "--ui",
+                    "none",
+                ) + options,
             )
-
-        val shell =
-            mock<Shell> {
-                on {
-                    runCommand(
-                        command = eq("adb -s $device shell am instrument -r -w -e log true -e logOnly true $instr"),
-                        ignoreErrors = any(),
-                    )
-                } doReturn output
-
-                on { selectChoice(eq(expectedChoices), anyOrNull()) } doReturn expectedChoices[1]
-            }
-
-        var selected: String? = null
-        val executor =
-            object : ProfilerExecutor {
-                override fun execute(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) = Unit
-
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) {
-                    selected = testCase
-                }
-            }
-
-        val cmd = AndroidCollectCommand(shell, Config(android = AndroidConfig(packageName = pkg)), executor)
-        cmd.parse(listOf("-d", device, "-p", pkg, "-i", instr, "-t", "startup"))
-        assertTrue(selected == expectedChoices[1])
     }
 
     @Test
-    fun `simpleperf collect defaults to perfetto viewer`() {
-        val device = "device-1"
-        val pkg = "com.example.app"
-        val instr = "com.example.app.test/androidx.test.runner.AndroidJUnitRunner"
-        val fqTest = "com.example.bench.MyBenchmark#startup"
+    fun `qualified case skips enumeration and publishes one sampled trace`() {
+        collect("Example#startup")
+        val command = shell.runArgumentsCalls.first().last()
+        assertContains(command, "-e class 'Example#startup'")
+        assertContains(command, "androidx.benchmark.profiling.mode StackSampling")
+        assertContains(command, "androidx.benchmark.dryRunMode.enable true")
+        assertTrue(
+            shell.runArgumentsCalls
+                .last()
+                .last()
+                .startsWith("rm -rf '/storage/emulated/0/Android/media/benchmark/mperf-"),
+        )
+        assertEquals(2, Files.size(output))
+    }
 
-        val shell =
-            mock<Shell> {
-                on {
-                    runCommand(
-                        command = eq("adb -s $device shell am instrument -r -w -e log true -e logOnly true $instr"),
-                        ignoreErrors = any(),
-                    )
-                } doReturn (
-                    """
-                    INSTRUMENTATION_STATUS: class=com.example.bench.MyBenchmark
-                    INSTRUMENTATION_STATUS: test=startup
-                    INSTRUMENTATION_STATUS_CODE: 1
-                    INSTRUMENTATION_CODE: -1
-                    """.trimIndent()
-                )
-                on { selectChoice(eq(listOf(fqTest)), anyOrNull()) } doReturn fqTest
-            }
+    @Test
+    fun `short name lets the user select the second matching class`() {
+        collect("startup", "--no-sampling")
+        val command = shell.runArgumentsCalls[1].last()
+        assertContains(command, "-e class 'Second#startup'")
+        assertContains(command, "profiling.mode None")
+    }
 
-        var viewerOverride: ProfileViewer? = null
-        var outputPath: Path? = null
-        val executor =
-            object : ProfilerExecutor {
-                override fun execute(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) = Unit
-
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) {
-                    viewerOverride = profileViewerOverride
-                    outputPath = output
-                }
-            }
-
-        val cmd = AndroidCollectCommand(shell, Config(android = AndroidConfig(packageName = pkg)), executor)
-        cmd.parse(listOf("-d", device, "-p", pkg, "-i", instr, "-t", fqTest, "-f", "simpleperf"))
-
-        assertEquals(ProfileViewer.PERFETTO, viewerOverride)
-        assertTrue(outputPath.toString().endsWith(".perfetto-trace"))
+    @Test
+    fun `invalid runner fails before starting instrumentation`() {
+        val result = AndroidCollectCommand(shell, Config(), ProfileOpener(shell)).test("-p app -d device -i ../outside")
+        assertTrue(result.statusCode != 0)
+        assertTrue(shell.runArgumentsCalls.isEmpty())
     }
 }

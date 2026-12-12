@@ -44,15 +44,6 @@ class ProfilerExecutorTest {
                             capturedPkg = packageName
                             capturedOut = output
                         }
-
-                        override fun executeTest(
-                            packageName: String,
-                            instrumentationRunner: String,
-                            testCase: String,
-                            output: Path,
-                        ) {
-                            TODO("Not yet implemented")
-                        }
                     }
                 },
             )

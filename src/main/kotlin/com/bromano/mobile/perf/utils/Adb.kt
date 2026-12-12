@@ -152,6 +152,7 @@ class Adb(
     fun pullCapture(
         remote: String,
         output: Path,
+        prepare: (Path) -> Unit = {},
     ) {
         val size = shellResult("stat -c %s ${shellQuote(remote)}").stdout.trim().toLongOrNull()
         check(size != null && size > 0) { "Missing or empty capture on device: $remote" }
@@ -161,6 +162,7 @@ class Adb(
         try {
             run("pull", remote, temporary.toString(), timeout = Duration.ofMinutes(10))
             check(Files.size(temporary) == size) { "Incomplete capture: expected $size bytes from $remote" }
+            prepare(temporary)
             Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)
@@ -251,7 +253,11 @@ class Adb(
      */
     fun getTests(instrumentationPackageName: String): List<String> {
         // Enumerate tests using AndroidJUnitRunner log-only mode
-        val output = shell("am instrument -r -w -e log true -e logOnly true $instrumentationPackageName")
+        val output =
+            shellResult(
+                "am instrument -r -w -e log true -e logOnly true ${shellQuote(instrumentationPackageName)}",
+                timeout = Duration.ofMinutes(2),
+            ).stdout
 
         val tests = mutableListOf<String>()
         var currentClass: String? = null
@@ -259,7 +265,7 @@ class Adb(
             if (line.startsWith("INSTRUMENTATION_STATUS: class=")) {
                 currentClass = line.substringAfter("class=").trim()
             } else if (line.startsWith("INSTRUMENTATION_STATUS: test=") && !line.contains("test=null")) {
-                tests.add("$currentClass#${line.substringAfter("test=".trim())}")
+                currentClass?.let { tests.add("$it#${line.substringAfter("test=").trim()}") }
             }
         }
 

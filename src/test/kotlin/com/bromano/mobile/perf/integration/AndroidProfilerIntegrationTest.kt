@@ -1,13 +1,16 @@
 package com.bromano.mobile.perf.integration
 
+import com.bromano.mobile.perf.Config
 import com.bromano.mobile.perf.ProfilerOptionGroup
 import com.bromano.mobile.perf.SimpleperfOptions
 import com.bromano.mobile.perf.androidProfilerOptions
+import com.bromano.mobile.perf.commands.android.AndroidCollectCommand
 import com.bromano.mobile.perf.profilers.method.MethodProfiler
 import com.bromano.mobile.perf.profilers.perfetto.PerfettoProfiler
 import com.bromano.mobile.perf.profilers.simpleperf.SimpleperfProfiler
 import com.bromano.mobile.perf.tools.NativeTraceProcessor
 import com.bromano.mobile.perf.utils.Adb
+import com.bromano.mobile.perf.utils.ProfileOpener
 import com.bromano.mobile.perf.utils.ShellExecutor
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.parse
@@ -148,62 +151,54 @@ class AndroidProfilerIntegrationTest {
         assertBenchmarkSampleAvailable(adb)
     }
 
+    private fun collect(
+        format: String,
+        vararg options: String,
+    ): Path {
+        assumeEnabled()
+        val suffix = if (format == "method") ".trace" else ".perfetto-trace"
+        val output = IntegrationArtifacts.androidTrace("macrobenchmark-$format", suffix)
+        AndroidCollectCommand(shell, Config(), ProfileOpener(shell)).parse(
+            listOf(
+                "-d",
+                device,
+                "-i",
+                instrumentationRunner,
+                "-p",
+                packageName,
+                "-t",
+                testCase,
+                "-f",
+                format,
+                "-o",
+                output.toString(),
+                "--ui",
+                "none",
+            ) + options,
+        )
+        assertNonEmptyFile(output)
+        return output
+    }
+
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_perfetto() {
-        assumeEnabled()
-
-        val adb = createAdb()
-        assertBenchmarkSampleAvailable(adb)
-        val output = IntegrationArtifacts.androidTrace("macrobenchmark-perfetto", ".perfetto-trace")
-
-        PerfettoProfiler(adb).executeTest(
-            packageName = packageName,
-            instrumentationRunner = instrumentationRunner,
-            testCase = testCase,
-            output = output,
-        )
-
-        assertNonEmptyFile(output)
+        val output = collect("perfetto")
         assertContainsTraceMarkers(output)
+        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
     }
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_simpleperf() {
-        assumeEnabled()
-
-        val adb = createAdb()
-        assertBenchmarkSampleAvailable(adb)
-        val output = IntegrationArtifacts.androidTrace("macrobenchmark-simpleperf", ".perfetto-trace")
-
-        SimpleperfProfiler(shell, adb, defaultSimpleperfOptions()).executeTest(
-            packageName = packageName,
-            instrumentationRunner = instrumentationRunner,
-            testCase = testCase,
-            output = output,
-        )
-
-        assertNonEmptyFile(output)
+        val output = collect("simpleperf")
+        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
     }
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_method() {
-        assumeEnabled()
-
-        val adb = createAdb()
-        assertBenchmarkSampleAvailable(adb)
-        val output = IntegrationArtifacts.androidTrace("macrobenchmark-method", ".trace")
-
-        MethodProfiler(adb).executeTest(
-            packageName = packageName,
-            instrumentationRunner = instrumentationRunner,
-            testCase = testCase,
-            output = output,
-        )
-
-        assertNonEmptyFile(output)
+        collect("method")
     }
 
     @Test

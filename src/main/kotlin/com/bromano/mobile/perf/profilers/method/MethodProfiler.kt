@@ -1,9 +1,6 @@
 package com.bromano.mobile.perf.profilers.method
 
 import com.bromano.mobile.perf.profilers.Profiler
-import com.bromano.mobile.perf.profilers.buildBenchmarkInstrumentationCommand
-import com.bromano.mobile.perf.profilers.findNewBenchmarkOutput
-import com.bromano.mobile.perf.profilers.validateBenchmarkInstrumentationOutput
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
 import com.github.ajalt.clikt.core.PrintMessage
@@ -59,46 +56,6 @@ class MethodProfiler(
 
         Logger.info("Pulling trace from device...")
         adb.pull(onDeviceTrace, output.toString())
-    }
-
-    override fun executeTest(
-        packageName: String,
-        instrumentationRunner: String,
-        testCase: String,
-        output: Path,
-    ) {
-        Logger.info("Running performance test: $testCase")
-
-        val outputDir = adb.getDirUsableByAppAndShell(instrumentationRunner.substringBefore("/"))
-        val filesBeforeRun = adb.ls(outputDir, ignoreErrors = true).toSet()
-        val instrumentationOutput =
-            adb.shell(
-                buildBenchmarkInstrumentationCommand(
-                    instrumentationRunner = instrumentationRunner,
-                    testCase = testCase,
-                    outputDirectory = outputDir,
-                    arguments =
-                        linkedMapOf(
-                            "androidx.benchmark.profiling.mode" to "MethodTracing",
-                            "androidx.benchmark.suppressErrors" to "EMULATOR,METHOD-TRACING-ENABLED",
-                        ),
-                ),
-            )
-        validateBenchmarkInstrumentationOutput(instrumentationOutput)
-
-        Logger.info("Test complete. Pulling trace...")
-
-        val trace =
-            findNewBenchmarkOutput(
-                instrumentationOutput = instrumentationOutput,
-                filesBeforeRun = filesBeforeRun,
-                filesAfterRun = adb.ls(outputDir),
-                outputDirectory = outputDir,
-                matches = { it.contains("methodTracing") && it.endsWith(".trace") },
-            )
-                ?: throw PrintMessage("No method trace found by instrumentation test in $outputDir", printError = true)
-
-        adb.pull(trace, output.toString())
     }
 
     private fun waitForTraceFlush(path: String) {

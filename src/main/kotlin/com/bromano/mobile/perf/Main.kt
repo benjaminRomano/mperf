@@ -85,6 +85,6 @@ fun createRootCommand(
         ),
         AndroidCommand().subcommands(
             AndroidStartCommand(shell, config, profilerExecutor),
-            AndroidCollectCommand(shell, config, profilerExecutor),
+            AndroidCollectCommand(shell, config, profileOpener),
         ),
     )

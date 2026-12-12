@@ -37,17 +37,6 @@ object DocsGenerator {
                     output: Path,
                     profileViewerOverride: com.bromano.mobile.perf.utils.ProfileViewer?,
                 ) = Unit
-
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: com.bromano.mobile.perf.utils.Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: com.bromano.mobile.perf.utils.ProfileViewer?,
-                ) = Unit
             }
 
         val root = createRootCommand(shell, config, noop, ProfileOpener(shell))

@@ -78,7 +78,7 @@ Press any key to stop tracing. When done, the trace opens in Perfetto UI by defa
 **Android: run a single performance test iteration and pull the trace**
 
 ```bash
-aperf collect -p com.example.app -i com.example.macrobenchmark/androidx.test.runner.AndroidJUnitRunner -t LoginBenchmark#loginByIntent
+aperf collect -p com.example.app -i com.example.macrobenchmark/androidx.test.runner.AndroidJUnitRunner -t loginByIntent
 ```
 
 **Note:** If you omit the device or instrumentation runner, the CLI lists choices interactively.
@@ -293,8 +293,13 @@ aperf start -p com.example.app
 aperf start -p com.example.app -o capture.perfetto-trace --ui none
 
 # Single test iteration
-aperf collect -p com.example.app -t SomeBenchmark#case
+aperf collect -p com.example.app -t com.example.benchmark.SomeBenchmark#case
 ```
+
+On API 33+, `collect` requests AndroidX stack sampling in the same Perfetto recording as the benchmark.
+Use `--no-sampling` for a timeline only. Pass a fully qualified `package.Class#method` to skip discovery,
+or a method name to choose among matching cases. Each run pulls from its own output directory.
+For AndroidX 1.5 archives, mperf extracts a single protobuf and preserves multi-stream ZIPs for Perfetto.
 
 On API 33+, the default ad hoc trace also requests CPU stack samples for the target at 100 Hz.
 Use a profileable or debuggable app. Device policy, app activity and kernel support affect sample availability.
@@ -324,7 +329,7 @@ aperf start -f simpleperf -p com.example.app --ui perfetto
 
 # Macrobenchmark collection uses AndroidX stack sampling and emits a Perfetto trace.
 # `collect -f simpleperf` therefore opens in Perfetto by default.
-aperf collect -f simpleperf -p com.example.app -t SomeBenchmark#case
+aperf collect -f simpleperf -p com.example.app -t com.example.benchmark.SomeBenchmark#case
 ```
 
 ### ART Method Tracing
@@ -337,7 +342,7 @@ aperf start -p com.example.app -f method --ui perfetto
 
 # Macrobenchmark runs its configured measurement iterations first, then captures one additional
 # profiling iteration with method tracing enabled.
-aperf collect -p com.example.app -f method -t SomeBenchmark#case
+aperf collect -p com.example.app -f method -t com.example.benchmark.SomeBenchmark#case
 ```
 
 ### Instruments (iOS)

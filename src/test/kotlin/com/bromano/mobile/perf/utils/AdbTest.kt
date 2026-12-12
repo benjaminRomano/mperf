@@ -308,11 +308,12 @@ class AdbTest {
             INSTRUMENTATION_STATUS: test=generate
             """.trimIndent()
 
-        doReturn(output)
+        doReturn(CommandResult(0, output, ""))
             .whenever(shell)
-            .runCommand(
-                command = eq("adb -s test-device shell am instrument -r -w -e log true -e logOnly true $instr"),
-                ignoreErrors = any(),
+            .runArguments(
+                eq(listOf("adb", "-s", "test-device", "shell", "am instrument -r -w -e log true -e logOnly true '$instr'")),
+                any(),
+                any(),
             )
 
         val tests = adb.getTests(instr)
