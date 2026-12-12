@@ -18,7 +18,11 @@ abstract class ProfilerOptionGroup(
         help = "Arguments for ${format.name.lowercase()} format",
     )
 
+internal fun ParameterHolder.requireSamplesOption() =
+    option("--require-samples", help = "Verify target call stacks with Trace Processor and fail if missing").flag()
+
 class PerfettoOptions : ProfilerOptionGroup(ProfilerFormat.PERFETTO) {
+    val requireSamples by requireSamplesOption()
     val configPb by option("--configPb", help = "Perfetto binary config")
         .path(mustExist = true, canBeDir = false)
     val sampleStacks by option("--sampling", help = "Sample target CPU stacks in the default Perfetto trace on API 33+")
