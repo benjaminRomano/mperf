@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Startup analysis · mperf</title>
+<style>
+:root { color-scheme:light; --ink:#182a33; --slate:#526675; --line:#dbe3e7; --teal:#006c60; --mint:#e2f5ef }
+* { box-sizing:border-box }
+body { margin:0; background:#f5f7f9; color:var(--ink); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+main { max-width:1100px; margin:auto; padding:26px 28px 80px }
+header,.row,.actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px }
+header { padding-bottom:17px; border-bottom:1px solid var(--line); color:var(--slate) }
+.logo { letter-spacing:-.7px; font-size:19px; color:var(--ink) }
+.logo:before { content:""; display:inline-block; width:22px; height:18px; vertical-align:-2px; margin-right:8px;
+background:linear-gradient(90deg,#008f7d 22%,transparent 22% 38%,#008f7d 38% 60%,transparent 60% 76%,#008f7d 76%); clip-path:polygon(0 100%,0 50%,36% 50%,36% 23%,74% 23%,74% 0,100% 0,100% 100%) }
+a { color:var(--teal); text-underline-offset:3px; font-weight:550 }
+h1 { font-size:clamp(24px,3vw,34px); line-height:1.2; letter-spacing:-1px; margin:8px 0 }
+h2 { font-size:19px; letter-spacing:-.4px; margin:0 }
+h1,h2,strong,summary,code { overflow-wrap:anywhere }
+p { color:var(--slate); margin:4px 0 12px }
+small,.meta { color:var(--slate); font-size:13px }
+.headline { margin:26px 0 20px }
+.eyebrow { text-transform:uppercase; color:var(--teal); letter-spacing:1.3px; font-size:12px; font-weight:680 }
+section,.panel { margin-top:18px; padding:20px 22px; border:1px solid var(--line); border-radius:12px; background:white }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:12px; overflow:hidden }
+.stat { background:white; padding:16px 20px }
+.stat b { display:block; font-size:27px; letter-spacing:-.8px; margin:2px 0 }
+.stat small { display:block }
+#notes { font-size:14px; padding:12px 15px; color:#764615; background:#fff4dd; border-left:3px solid #dc962a; margin-top:14px }
+#notes:empty,#links:empty { display:none }
+button,input,select { color:inherit; font:inherit; padding:7px 11px; border:1px solid #bcccd3; background:white; border-radius:7px; max-width:100% }
+button,select,summary { cursor:pointer }
+button:hover,summary:hover { color:var(--teal) }
+button[aria-pressed=true] { background:var(--teal); color:white; border-color:var(--teal) }
+.actions { justify-content:flex-start; margin:12px 0; font-size:14px }
+input[type=search] { flex:1; min-width:145px }
+input[type=checkbox] { accent-color:var(--teal); vertical-align:middle }
+details { border-top:1px solid var(--line); margin-top:12px; padding-top:12px }
+summary { font-weight:600 }
+.jump { display:grid; grid-template-columns:150px minmax(0,1fr) auto; width:100%; align-items:center; text-align:left;
+gap:18px; padding:13px 0; border:0; border-radius:0; border-top:1px solid var(--line) }
+.jump span,.page span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.jump b { font-weight:600 }
+.bar { display:block; height:5px; margin:6px 0; background:#e6edef; border-radius:3px; overflow:hidden }
+.bar i { display:block; height:100%; background:#078878 }
+.page summary { display:grid; grid-template-columns:minmax(140px,1fr) 105px 105px 124px 16px; gap:10px; align-items:center; font-weight:500; font-size:14px }
+.page summary::-webkit-details-marker { display:none }
+.page summary:after { content:"+"; font-size:20px }
+.page[open] summary:after { content:"−" }
+.page[open] { padding-bottom:6px }
+.tag { font-size:12px; padding:4px 7px; background:var(--mint); color:var(--teal); text-align:center; border-radius:5px }
+code { display:block; font:13px/1.6 ui-monospace,monospace; padding:3px 0 }
+.evidence { background:#f1f8f6; border-radius:6px; padding:10px 14px; margin-top:8px }
+table { border-collapse:collapse; width:100%; font-size:14px }
+th,td { text-align:right; padding:8px 0 8px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums }
+th:first-child,td:first-child { text-align:left; padding-left:0 }
+td small { display:block }
+#links { margin-top:24px }
+@media(max-width:700px) {
+ main { padding:15px 14px 40px } section,.panel { padding:15px }
+ .grid { grid-template-columns:1fr 1fr } .stat { padding:11px } .stat b { font-size:23px }
+ .jump { grid-template-columns:1fr auto; gap:4px } .jump>div:nth-child(2) { grid-row:2; grid-column:1 / 3 }
+ .page summary { grid-template-columns:1fr 1fr 1fr 16px; gap:6px; font-size:13px }
+ .page summary>span:first-child { grid-column:1 / 5; white-space:normal }
+ table,td small { font-size:12px } th,td { padding-left:4px }
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="actions" style="margin:0"><strong class="logo">mperf</strong> / Startup analysis</div><a href="analysis.json">Analysis JSON</a></header>
+<div class="headline"><div class="eyebrow" id="platform"></div><h1 id="title"></h1><div class="meta" id="context"></div></div>
+<div id="stats" class="grid"></div>
+<div id="notes"></div>
+<details class="panel" id="metrics"><summary>Measurements and I/O context</summary>
+<p>Medians with minimum, maximum and observation count. Diagnostic launches include tracing overhead. Independent timings come from a separate run.</p>
+<table><thead id="columns"></thead><tbody id="values"></tbody></table>
+<p id="caveat"></p>
+</details>
+<div id="switch" class="actions"></div>
+<section><h2>Code layout</h2>
+<p>Consecutive first touches across separate regions of the same file, ranked by repeat count and time between touches. Select a pair to inspect its pages.</p>
+<div id="jumps"></div></section>
+<section id="pages"><div class="row"><h2>Page evidence</h2><small id="count" aria-live="polite"></small></div>
+<div class="actions"><input aria-label="Find a file, symbol or page" type="search" id="search" placeholder="Find a file, symbol or page"><label><input id="samples" type="checkbox"> Sampled code only</label><button id="clear">Reset</button></div>
+<p>Expand a page to inspect its code. Times are relative to the start of each recording window.</p>
+<div id="results"></div>
+</section>
+<div class="actions" id="links"></div>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const el = id => document.getElementById(id)
+const report = JSON.parse(el('data').textContent)
+const {platform, target, pageSize, baseline, candidate, medianChanges} = report
+const fmt = n => n.toLocaleString('en-US', {maximumFractionDigits:2})
+const bytes = n => n >= 1048576 ? fmt(n/1048576)+' MiB' : fmt(n/1024)+' KiB'
+const node = (parent, tag, content, style) => {
+  const item = document.createElement(tag)
+  if (content !== undefined) item.textContent = content
+  if (style) item.className = style
+  parent.append(item)
+  return item
+}
+const metricLabels = {
+  timingMs:'Independent timing', startupMs:'Traced startup', pages:'App pages', codePages:'Code pages',
+  appPageIns:platform === 'ios' ? 'App page-ins' : 'App major faults',
+  codeJumps:'Code region jumps', jumpBytes:'Jump distance', namedFrames:'Named CPU frames',
+  appCacheHits:'App cache hits', cachePages:'Cache insertions', systemReadBytes:'System read requests',
+  mainIoWaitMs:'Main thread I/O wait', totalPageIns:platform === 'ios' ? 'All page-ins' : 'All major faults'
+}
+const units = (key,n) => key.endsWith('Bytes') ? bytes(n) : fmt(n)+(key.endsWith('Ms') ? ' ms' : '')
+const change = key => {
+  const d = medianChanges[key]
+  return d === undefined ? '—' : (d > 0 ? '+' : d < 0 ? '−' : '') + units(key,Math.abs(d))
+}
+el('title').textContent = target.replaceAll('.', '.\u200b')
+document.title = target + ' · Startup analysis'
+el('platform').textContent = (platform === 'ios' ? 'iOS' : 'Android')+'   /   '+bytes(pageSize)+' pages'
+el('context').textContent = (candidate ? baseline.ids.length+' baseline · '+candidate.ids.length+' candidate launches' :
+  baseline.ids.length+(baseline.ids.length === 1 ? ' launch' : ' launches'))+' · Median values'
+el('notes').textContent = report.warnings.join(' ')
+const group = candidate || baseline
+if (candidate) el('context').textContent += ' for candidate with changes from baseline'
+const topKeys = ['timingMs','startupMs','pages','codePages','appPageIns','codeJumps'].filter(k => group.metrics[k])
+for (const key of topKeys.slice(0,4)) {
+  const card = node(el('stats'),'div',undefined,'stat')
+  const m = group.metrics[key]
+  node(card,'span',metricLabels[key],'meta')
+  node(card,'b',units(key,m.median))
+  node(card,'small',candidate ? change(key)+' vs baseline' : 'n = '+m.count+(m.count>1 ? ' · '+fmt(m.min)+' – '+fmt(m.max) : ''))
+}
+const header = node(el('columns'),'tr')
+for (const label of candidate ? ['Metric','Baseline','Candidate','Change'] : ['Metric','Median and range']) node(header,'th',label)
+for (const [key,label] of Object.entries(metricLabels)) {
+  if (!(key in baseline.metrics || key in group.metrics)) continue
+  const row = node(el('values'),'tr')
+  node(row,'td',label)
+  for (const side of candidate ? [baseline,candidate] : [baseline]) {
+    const m = side.metrics[key]
+    const cell = node(row,'td',m ? units(key,m.median) : '—')
+    if (m) node(cell,'small',fmt(m.min)+' – '+fmt(m.max)+' · n='+m.count)
+  }
+  if (candidate) node(row,'td',change(key))
+}
+el('caveat').textContent = platform === 'android'
+  ? 'Major faults can block on I/O. Cache insertions can include read-ahead. Device-wide reads include other processes. Jump distance describes file layout only.'
+  : 'Page-ins and cache hits describe VM activity. They cannot establish physical disk bytes. Jump distance describes file layout only.'
+function link(path,label) {
+  const a = node(el('links'),'a',label)
+  a.href = path
+}
+for (const [image,file] of Object.entries(report.exports)) link(file,image+' · '+file)
+for (const path of __LINKS__) link(path,path.split('/')[1]+' details')
+let active = group, pair, pageLimit = 40
+function sampleLabel(p) {
+  if (p?.evidence.sampled.length) return 'Sampled · '+p.evidence.sampled[0].name
+  return p?.names.length ? 'On page · '+p.names[0] : 'Unresolved code'
+}
+function layout() {
+  el('switch').replaceChildren()
+  if (candidate) for (const side of [baseline,candidate]) {
+    const button = node(el('switch'),'button',side === baseline ? 'Baseline layout' : 'Candidate layout')
+    button.setAttribute('aria-pressed',active === side)
+    button.onclick = () => { active = side; layout() }
+  }
+  const area = el('jumps')
+  area.replaceChildren()
+  if (!active.jumps.length) node(area,'p','No jumps between separated code regions were observed.')
+  const index = new Map(active.pages.map(p => [p.file+'/'+p.page,p]))
+  for (const j of active.jumps.slice(0,5)) {
+    const button = node(area,'button',undefined,'jump')
+    const left = node(button,'div')
+    node(left,'b',j.launches+' / '+active.ids.length+' launches')
+    const bar = node(left,'span',undefined,'bar')
+    node(bar,'i').style.width = 100*j.launches/active.ids.length+'%'
+    const middle = node(button,'div')
+    node(middle,'b',j.file+' · p'+j.from+' → p'+j.to)
+    for (const i of [j.from,j.to]) {
+      const label = sampleLabel(index.get(j.file+'/'+i))
+      node(middle,'span','p'+i+' · '+label,'meta').title = label
+    }
+    const right = node(button,'div')
+    node(right,'b',bytes(j.distanceBytes))
+    node(right,'span',fmt(j.intervalMs)+' ms apart','meta')
+    button.onclick = () => { reset(j); el('pages').scrollIntoView() }
+  }
+  reset()
+}
+function reset(j) {
+  el('search').value = ''
+  el('samples').checked = false
+  pair = j
+  pageLimit = 40
+  showPages()
+}
+function detailsFor(row,p) {
+  if (row.dataset.rendered) return
+  row.dataset.rendered = 'true'
+  const {sampled,sampledBytes} = p.evidence
+  if (sampled.length) {
+    const box = node(row,'div',undefined,'evidence')
+    node(box,'strong','CPU samples on this page')
+    node(box,'p','Each frame is counted once per stack. Counts across frames can overlap.')
+    for (const s of sampled) {
+      node(box,'code',s.name)
+      node(box,'small',fmt(s.samples)+' samples · '+s.launches+' of '+active.ids.length+' launches · first at '+fmt(s.firstMs)+' ms')
+      if (s.rule) node(box,'code',s.rule)
+    }
+  } else node(row,'p','No matching stack samples for this page.')
+  if (sampledBytes != null) {
+    node(row,'p',fmt(sampledBytes)+' of '+fmt(pageSize)+' bytes ('+fmt(100*sampledBytes/pageSize)+'%) lie in matched method ranges across launches. Actual instruction coverage is unknown.')
+  } else if (p.names.length) node(row,'p','Code size is unavailable for these matches.')
+  if (p.names.length) {
+    const names = node(row,'details')
+    node(names,'summary','All '+p.names.length+' names on this page')
+    names.ontoggle = () => {
+      if (names.childElementCount === 1) for (const name of p.names) node(names,'code',name)
+    }
+  } else node(row,'p','No symbol names resolved for this page.')
+}
+function showPages() {
+  const area = el('results')
+  area.replaceChildren()
+  const query = el('search').value.trim().toLowerCase()
+  const list = active.pages.filter(p => {
+    if (pair && !(p.file === pair.file && [pair.from,pair.to].includes(p.page))) return false
+    if (el('samples').checked && !p.evidence.sampled.length) return false
+    return !query || (p.file+' p'+p.page).toLowerCase().includes(query) ||
+      p.names.some(n => n.toLowerCase().includes(query)) ||
+      p.evidence.sampled.some(s => s.rule?.toLowerCase().includes(query))
+  })
+  el('count').textContent = list.length+' of '+active.pages.length+' pages'
+  if (!list.length) node(area,'p','No matching pages.')
+  for (const p of list.slice(0,pageLimit)) {
+    const row = node(area,'details',undefined,'page')
+    const heading = node(row,'summary')
+    const file = node(heading,'span',p.file+' · p'+p.page)
+    node(file,'span',p.names.length ? sampleLabel(p) : 'No code names','meta')
+    node(heading,'span',p.launches+' / '+active.ids.length+' runs')
+    node(heading,'span',fmt(p.firstMs)+' ms')
+    const n = p.evidence.sampled.length
+    node(heading,'span',n ? n+' sampled' : p.names.length+' named',n ? 'tag' : 'meta')
+    row.ontoggle = () => { if (row.open) detailsFor(row,p) }
+    if (pair) row.open = true
+  }
+  if (list.length > pageLimit) node(area,'button','Show more pages').onclick = () => { pageLimit += 40; showPages() }
+}
+el('search').oninput = el('samples').onchange = () => { pair = null; pageLimit = 40; showPages() }
+el('clear').onclick = () => reset()
+layout()
+</script>
+</body>
+</html>
