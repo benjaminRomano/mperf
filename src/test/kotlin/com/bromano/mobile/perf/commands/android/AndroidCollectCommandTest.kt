@@ -4,6 +4,7 @@ import com.bromano.mobile.perf.Config
 import com.bromano.mobile.perf.utils.CommandResult
 import com.bromano.mobile.perf.utils.FakeShell
 import com.bromano.mobile.perf.utils.ProfileOpener
+import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.testing.test
 import org.junit.jupiter.api.Test
@@ -12,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class AndroidCollectCommandTest {
@@ -37,7 +39,7 @@ class AndroidCollectCommandTest {
                             listOf("First", "Second").joinToString("\n") {
                                 "INSTRUMENTATION_STATUS: class=$it\nINSTRUMENTATION_STATUS: test=startup"
                             }
-                        args.last().startsWith("am instrument") -> "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
+                        "am instrument" in args.last() -> "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
                         args.last().startsWith("ls ") -> "capture.perfetto-trace"
                         args.last().startsWith("stat ") -> "2"
                         else -> ""
@@ -93,6 +95,24 @@ class AndroidCollectCommandTest {
         val command = shell.runArgumentsCalls[1].last()
         assertContains(command, "-e class 'Second#startup'")
         assertContains(command, "profiling.mode None")
+    }
+
+    @Test
+    fun `heap failure preserves the trace and cleans both device files`() {
+        val error = assertFailsWith<PrintMessage> { collect("Example#startup", "--heap-dump") }
+        assertContains(error.message.orEmpty(), "Heap dump failed")
+        assertEquals(1, error.statusCode)
+        assertEquals(2, Files.size(output))
+        assertContains(shell.runArgumentsCalls.first().last(), "am dumpheap -g")
+        assertContains(shell.runArgumentsCalls.last().last(), ".hprof")
+    }
+
+    @Test
+    fun `preserves existing heap without starting the test`() {
+        val previous = Files.writeString(directory.resolve("my capture.hprof"), "previous")
+        assertFailsWith<PrintMessage> { collect("Example#startup", "--heap-dump") }
+        assertEquals("previous", Files.readString(previous))
+        assertTrue(shell.runArgumentsCalls.isEmpty())
     }
 
     @Test

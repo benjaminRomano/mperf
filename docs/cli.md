@@ -144,6 +144,7 @@
 | Name(s) | Metavar | Description |
 |---|---|---|
 | --format, -f | (perfetto\|simpleperf\|method) | Profiler to use for collection |
+| --require-samples |  | Verify target call stacks with Trace Processor and fail if missing |
 | --configPb | path | Perfetto binary config |
 | --no-sampling, --sampling |  | Sample target CPU stacks in the default Perfetto trace on API 33+ |
 | --simpleperfArgs | text | Custom options for simpleperf record command |
@@ -168,6 +169,8 @@
 | --device, -d | text | Device serial |
 | --test, -t | text | Performance test to run |
 | --ui | (PERFETTO\|FIREFOX\|INSTRUMENTS\|NONE) | Profile viewer to open trace in |
+| --require-samples |  | Verify target call stacks with Trace Processor and fail if missing |
+| --heap-dump |  | Save a local .hprof from the new target process (pauses the app) |
 | --no-sampling, --sampling |  | Request CPU stack samples on API 33+ |
 | --format, -f | (perfetto\|simpleperf\|method) | Macrobenchmark capture format |
 | --help, -h |  | Show this message and exit |

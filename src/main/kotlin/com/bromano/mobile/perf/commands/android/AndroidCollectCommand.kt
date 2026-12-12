@@ -3,6 +3,8 @@ package com.bromano.mobile.perf.commands.android
 import com.bromano.mobile.perf.Config
 import com.bromano.mobile.perf.ProfilerFormat
 import com.bromano.mobile.perf.profilers.BenchmarkInstrumentation
+import com.bromano.mobile.perf.profilers.perfetto.verifyTargetSamples
+import com.bromano.mobile.perf.requireSamplesOption
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.ProfileOpener
 import com.bromano.mobile.perf.utils.ProfileViewer
@@ -34,6 +36,8 @@ class AndroidCollectCommand(
     private val device by option("-d", "--device", help = "Device serial")
     private val test by option("-t", "--test", help = "Performance test to run")
     private val viewer by option("--ui", help = "Profile viewer to open trace in").enum<ProfileViewer>(ignoreCase = true)
+    private val requireSamples by requireSamplesOption()
+    private val heapDump by option("--heap-dump", help = "Save a local .hprof from the new target process (pauses the app)").flag()
     private val sampleStacks by option("--sampling", help = "Request CPU stack samples on API 33+")
         .flag("--no-sampling", default = true)
     private val format by option("-f", "--format", help = "Macrobenchmark capture format")
@@ -42,6 +46,9 @@ class AndroidCollectCommand(
 
     override fun run() {
         val target = packageName ?: config.android?.packageName ?: throw UsageError("Provide --package or set it in config.yml")
+        if ((heapDump || requireSamples) && format == ProfilerFormat.METHOD) throw UsageError("Expected a Perfetto capture")
+        if (requireSamples && !sampleStacks) throw UsageError("--require-samples needs sampling enabled")
+        if (heapDump && !target.matches(Regex("""\w+(\.\w+)*"""))) throw UsageError("Invalid target package")
         val serial = device ?: shell.selectChoice(shell.getConnectedAndroidDevices()) ?: throw UsageError("No devices connected")
         val adb = Adb(serial, shell)
         val component =
@@ -58,7 +65,8 @@ class AndroidCollectCommand(
             }
         val traceFormat = if (format == ProfilerFormat.METHOD) format else ProfilerFormat.PERFETTO
         val destination = output ?: defaultAndroidOutput(traceFormat)
-        BenchmarkInstrumentation(adb).collect(component, selected, format, sampleStacks, destination)
+        BenchmarkInstrumentation(adb).collect(component, selected, format, sampleStacks, destination, target.takeIf { heapDump })
+        if (requireSamples) verifyTargetSamples(destination, target)
         opener.openProfile(target, destination, traceFormat, viewer)
     }
 }

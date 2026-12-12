@@ -2,6 +2,7 @@ package com.bromano.mperf.fixture
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.Choreographer
 import android.widget.TextView
 import androidx.tracing.Trace
 import androidx.tracing.trace
@@ -12,16 +13,18 @@ class FixtureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(
-            TextView(this).apply {
-                text = "mperf profiling fixture"
-                textSize = 24f
-                contentDescription = "mperf profiling fixture"
-            },
-        )
+        val label = TextView(this).apply {
+            text = "mperf profiling fixture"
+            textSize = 24f
+            contentDescription = "mperf profiling fixture"
+        }
+        setContentView(label)
         runProfiledWorkload()
-        window.decorView.postDelayed({
+        // StartupTimingMetric needs a rendered frame spanning or following reportFullyDrawn.
+        Choreographer.getInstance().postFrameCallbackDelayed({
+            if (isFinishing || isDestroyed) return@postFrameCallbackDelayed
             trace("mperf.fixture.before-fully-drawn") { allocatePages() }
+            label.text = "mperf profiling fixture ready"
             reportFullyDrawn()
             window.decorView.postDelayed({
                 trace("mperf.fixture.after-fully-drawn") { allocatePages() }
