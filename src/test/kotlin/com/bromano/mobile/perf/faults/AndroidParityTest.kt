@@ -112,10 +112,38 @@ class AndroidParityTest {
     }
 
     @Test fun `standard DEX methods are page content not caller evidence`() {
-        assertEquals(listOf(AndroidBinary.Region(336, 344, "example.Startup.start")), AndroidBinary.dexMethods(dex()))
+        val profile = "Lexample/Startup;->start()Lexample/Startup;"
+        assertEquals(listOf(AndroidBinary.Region(336, 344, "example.Startup.start", profile = profile)), AndroidBinary.dexMethods(dex()))
+        assertEquals(mapOf(0 to profile), AndroidBinary.dexProfiles(dex(), setOf(0)))
+        assertTrue(AndroidBinary.dexProfiles(dex(), setOf(1)).isEmpty())
         val unicode = dex()
         byteArrayOf(2, 0xed.toByte(), 0xa0.toByte(), 0xbd.toByte(), 0xed.toByte(), 0xb8.toByte(), 0x80.toByte(), 0).copyInto(unicode, 220)
         assertEquals("example.Startup.😀", AndroidBinary.dexMethods(unicode).single().name)
+    }
+
+    @Test fun `OAT identities use the exact overloaded descriptor from the referenced compressed dex`() {
+        val overloaded = dex()
+        ByteBuffer
+            .wrap(overloaded)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(132, 232)
+            .putInt(232, 1)
+        val apk = directory.resolve("methods.apk")
+        ZipOutputStream(Files.newOutputStream(apk)).use { zip ->
+            zip.putNextEntry(ZipEntry("classes.dex"))
+            zip.write(dex())
+            zip.putNextEntry(ZipEntry("classes2.dex"))
+            zip.write(overloaded)
+        }
+        val method = AndroidOat.Method(10, 20, "classes2.dex", "overloaded", 0)
+        val warnings = mutableListOf<String>()
+        val resolved = AndroidOat.withProfiles(apk, listOf(method), warnings).single()
+        val expected = "Lexample/Startup;->start(Lexample/Startup;)Lexample/Startup;"
+        assertEquals(expected, resolved.profile)
+        assertEquals(mapOf("start" to 10L, "end" to 20L, "name" to resolved.label, "profile" to expected), resolved.region().range())
+        assertTrue(warnings.isEmpty())
+        assertNull(AndroidOat.withProfiles(apk, listOf(method.copy(index = 1)), warnings).single().profile)
+        assertEquals(1, warnings.size)
     }
 
     @Test fun `fault labels distinguish DEX references headers and instructions across physical pages`() {

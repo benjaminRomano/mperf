@@ -4,6 +4,7 @@ import com.bromano.mobile.perf.utils.sha256
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.zip.ZipFile
 
 /** Version-matched ART tool output, bound to the exact captured APK and ODEX. */
 internal object AndroidOat {
@@ -13,7 +14,12 @@ internal object AndroidOat {
         val dex: String,
         val name: String,
         val index: Int,
-    )
+        val profile: String? = null,
+    ) {
+        val label get() = "$dex #$index: $name"
+
+        fun region() = AndroidBinary.Region(start, end, label, profile = profile)
+    }
 
     private val methodLine = Regex("^  \\d+: (.+) \\(dex_method_idx=(\\d+)\\)$")
     private val codeLine = Regex("^    CODE: \\(code_offset=0x([0-9a-fA-F]+) size=(\\d+)\\).*${'$'}")
@@ -193,15 +199,35 @@ internal object AndroidOat {
                 require(sha256(dump) == item["sha256"] && sha256(odex) == item["odex_sha256"] && sha256(apkFile) == item["apk_sha256"]) {
                     "OAT attribution provenance mismatch"
                 }
-                result[remote] =
+                val methods =
                     Files.newBufferedReader(dump).use {
                         parse(it.lineSequence(), apk, ZipLayout.dexIdentities(apkFile), AndroidBinary.elf(Files.readAllBytes(odex)))
                     }
+                result[remote] = withProfiles(apkFile, methods, warnings)
             } catch (error: Exception) {
                 warnings += "OAT method attribution ignored for $remote: ${error.message}"
             }
         }
         return result
+    }
+
+    // oatdump IDs are local to one DEX. Use the packaged prototype even for compressed APK entries.
+    internal fun withProfiles(
+        apk: Path,
+        methods: List<Method>,
+        warnings: MutableList<String>,
+    ): List<Method> {
+        val profiles = mutableMapOf<String, Map<Int, String>>()
+        ZipFile(apk.toFile()).use { zip ->
+            for ((dex, group) in methods.groupBy { it.dex }) {
+                val entry = zip.getEntry(dex) ?: continue
+                if (entry.size !in 1..256 * 1024 * 1024L) continue
+                val bytes = zip.getInputStream(entry).use { it.readNBytes(entry.size.toInt()) }
+                profiles[dex] = AndroidBinary.dexProfiles(bytes, group.mapTo(mutableSetOf()) { it.index })
+                if (profiles.getValue(dex).isEmpty()) warnings += "Could not verify ART method descriptors in $dex"
+            }
+        }
+        return methods.map { it.copy(profile = profiles[it.dex]?.get(it.index)) }
     }
 
     fun at(
