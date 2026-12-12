@@ -141,6 +141,59 @@ class IosFaultProcessorTest {
     }
 
     @Test
+    fun `a system stack can fault an app dylib identified later in the same process`() {
+        val app = Files.createDirectories(output.resolve("App.app"))
+        val local = Files.createDirectories(app.resolve("Frameworks")).resolve("Startup.dylib")
+        Files.write(local, IosMachOTest.machoFixture())
+        val remote = "/device/App.app/Frameworks/Startup.dylib"
+        Json.write(
+            output.resolve("capture_metadata.json"),
+            mapOf(
+                "schema_version" to 1,
+                "target_pid" to 42,
+                "app_binary_name" to "App",
+                "settle_seconds" to 1.0,
+            ),
+        )
+        Files.writeString(
+            output.resolve("virtual-memory.xml"),
+            """
+            <trace-query-result><node>
+              <row><start-time>100</start-time><duration>10</duration><vm-op fmt="File Backed Page In"/>
+                <address>8589934592</address><size-in-bytes>16384</size-in-bytes>
+                <process id="app" fmt="App (42)"><pid>42</pid></process>
+                <tagged-backtrace><frame name="loader"><binary path="/system/dyld"/></frame></tagged-backtrace>
+              </row>
+              <row><start-time>200</start-time><duration>10</duration><vm-op fmt="Page Cache Hit"/>
+                <address>8589935248</address><size-in-bytes>16384</size-in-bytes><process ref="app"/>
+                <tagged-backtrace>
+                  <frame name="later"><binary name="Startup.dylib" path="$remote"
+                     UUID="${IosMachOTest.TEST_UUID}" arch="arm64" load-addr="0x200000000"/></frame>
+                  <frame name="main"><binary name="App" path="/device/App.app/App"/></frame>
+                </tagged-backtrace>
+              </row>
+            </node></trace-query-result>
+            """.trimIndent(),
+        )
+        IosFaultProcessor().process(output, app)
+        val first = Csv.read(output.resolve("page_fault_events.csv")).first()
+        assertEquals("loader", first["faulting_frame"])
+        assertEquals("false", first["faulting_binary_is_bundle_owned"])
+        assertEquals(remote, first["read_file"])
+        val page = Csv.read(output.resolve("major_page_fault_code_summary.csv")).single()
+        assertEquals(remote, page["read_file"])
+        assertEquals("0", page["page_offset"])
+        assertEquals("""["_launch"]""", page["read_page_code_json"])
+        val events = IosFaultReport(output).reportRun(output)["events"] as List<*>
+        val header = events.first() as Map<*, *>
+        assertEquals(listOf("_launch"), header["pageCode"])
+        assertEquals(1, header["pageCodeCount"])
+        assertEquals(emptyList<String>(), header["code"])
+        assertEquals("__TEXT", header["segment"])
+        assertEquals(false, (events.last() as Map<*, *>)["isCode"])
+    }
+
+    @Test
     fun `physical fallback does not claim an unrelated app framework`() {
         val capture = output.resolve("physical")
         Files.createDirectories(capture)
