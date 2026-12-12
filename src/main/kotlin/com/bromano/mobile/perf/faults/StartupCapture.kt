@@ -11,7 +11,19 @@ internal data class CodeRange(
     val start: Long,
     val end: Long? = null,
     val profile: String? = null,
+    val sourceProfile: String? = null,
 )
+
+internal data class CpuSample(
+    val name: String,
+    val count: Int,
+    val firstMs: Double,
+    val file: String? = null,
+) {
+    init {
+        require(name.isNotBlank() && count > 0 && firstMs.isFinite() && firstMs >= 0)
+    }
+}
 
 internal data class StartupPage(
     val file: String,
@@ -35,6 +47,7 @@ internal data class StartupCapture(
     val artifacts: List<String>,
     val metrics: Map<String, Double>,
     val pages: List<StartupPage>,
+    val samples: List<CpuSample> = emptyList(),
 ) {
     init {
         require(version == 1 && platform in setOf("android", "ios")) { "Unsupported startup capture" }
@@ -104,8 +117,10 @@ internal fun startupCapture(
                     ranges,
                 )
             }.sortedBy { it.firstMs }
+    val samples = meta.rows("cpu_samples").map { Json.mapper.convertValue(it, CpuSample::class.java) }
     val metrics =
         buildMap {
+            if (meta["cpu_sampling"] == true) put("namedFrames", samples.size.toDouble())
             startup?.number("duration_ns")?.let { put("startupMs", it / 1e6) }
             put("pages", pages.size.toDouble())
             put("codePages", pages.count { it.code }.toDouble())
@@ -131,6 +146,7 @@ internal fun startupCapture(
         }
     val settings =
         buildMap {
+            if (meta["cpu_sampling"] == true) put("cpu_sampling", "true")
             val keys =
                 if (android) {
                     listOf(
@@ -175,6 +191,7 @@ internal fun startupCapture(
             "faults.pftrace",
             "faults.trace",
             "virtual-memory.xml",
+            "time-profile.xml",
             "artifacts.json",
             "oatdump.json",
             "fault_details.json",
@@ -201,6 +218,7 @@ internal fun startupCapture(
         artifacts,
         metrics,
         pages,
+        samples,
     )
 }
 

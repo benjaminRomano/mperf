@@ -2,6 +2,7 @@ package com.bromano.mobile.perf.commands.faults
 
 import com.bromano.mobile.perf.faults.Json
 import com.bromano.mobile.perf.faults.analyzeStartup
+import com.bromano.mobile.perf.faults.exportSuggestions
 import com.bromano.mobile.perf.faults.loadLaunches
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
@@ -25,8 +26,9 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
     private val compare by option("--compare", help = "Candidate capture or group. Repeat to add launches")
         .path(mustExist = true)
         .multiple()
+    private val export by option("--export", help = "Write sampled startup rules or linker orders for the candidate or sole build").flag()
     private val allow by option("--allow-incomparable", help = "Show differences in capture settings for exploratory comparisons").flag()
-    private val timings by option("--timings", help = "Independent startup measurements as a JSON array in milliseconds")
+    private val timings by option("--timings", help = "Independent startup times in ms as a JSON array or AndroidX benchmark report")
         .path(mustExist = true, canBeDir = false)
     private val comparisonTimings by option("--compare-timings", help = "Independent candidate startup measurements in milliseconds")
         .path(mustExist = true, canBeDir = false)
@@ -50,7 +52,13 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
         if (Files.exists(dir)) throw UsageError("Choose a new directory for the analysis: $dir")
         Files.createDirectories(dir.parent)
         Files.createDirectory(dir)
-        Json.write(dir.resolve("analysis.json"), result)
+        val exports = if (export) exportSuggestions(dir, result.platform, result.candidate ?: result.baseline) else emptyMap()
+        if (export && exports.isEmpty()) echo("No unambiguous sampled code to export", err = true)
+        if (exports.isNotEmpty() && result.platform == "android") {
+            echo("Check rules against build inputs. Minified builds need their original R8 mapping.", err = true)
+        }
+        exports.forEach { (image, file) -> echo("$image suggestions in $file") }
+        Json.write(dir.resolve("analysis.json"), result.copy(exports = exports))
         echo("${result.target} · ${result.baseline.ids.size} baseline and ${result.candidate?.ids?.size ?: 0} candidate launches")
         for ((key, value) in result.baseline.metrics) {
             val change = result.medianChanges[key]?.let { ", change %+.3f".format(Locale.ROOT, it) }.orEmpty()
@@ -63,7 +71,18 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
 
 internal fun readTimings(path: Path?): List<Double> {
     if (path == null) return emptyList()
-    val values = Json.mapper.readTree(path.toFile())
+    val input = Json.mapper.readTree(path.toFile())
+    val values =
+        if (input.isArray) {
+            input
+        } else {
+            input
+                .path("benchmarks")
+                .map { it.at("/metrics/timeToInitialDisplayMs/runs") }
+                .filter { it.isArray }
+                .singleOrNull()
+                ?: throw IllegalArgumentException("Choose one benchmark with timeToInitialDisplayMs or provide a JSON array")
+        }
     require(values.isArray && !values.isEmpty) { "Expected a non-empty array of startup measurements in milliseconds" }
     return values.map {
         require(it.isNumber && it.asDouble().isFinite() && it.asDouble() > 0) { "Invalid startup measurement" }

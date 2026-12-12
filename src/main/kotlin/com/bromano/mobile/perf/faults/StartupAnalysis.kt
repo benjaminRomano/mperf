@@ -24,6 +24,7 @@ internal data class PageFrequency(
     val launches: Int,
     val firstMs: Double,
     val names: List<String>,
+    val evidence: PageEvidence,
 )
 
 internal data class CodeJump(
@@ -51,6 +52,7 @@ internal data class StartupAnalysis(
     val candidate: StartupGroup?,
     val medianChanges: Map<String, Double>,
     val warnings: List<String>,
+    val exports: Map<String, String> = emptyMap(),
 )
 
 private fun StartupCapture.jumps(): List<CodeJump> =
@@ -75,6 +77,7 @@ private fun summarize(
             require((binaries.putIfAbsent(file, hash) ?: hash) == hash) { "Mixed builds for $file. Use --compare to separate them." }
         }
     }
+    val evidence = StartupEvidence(runs)
     val pages =
         runs
             .flatMap { it.pages }
@@ -86,6 +89,7 @@ private fun summarize(
                     hits.size,
                     distribution(hits.map { it.firstMs }).median,
                     hits.flatMap { it.names }.distinct(),
+                    evidence.page(key),
                 )
             }.sortedWith(compareByDescending<PageFrequency> { it.launches }.thenBy { it.firstMs })
     val jumps = runs.map { it.jumps() }
@@ -132,6 +136,9 @@ internal fun analyzeStartup(
             if (all.any { it.binaries.isEmpty() }) add("Missing binary identity. Verify that repeated runs use the same build.")
             if (all.any { it.settings["target_kind"] == "simulator" }) add("Simulator storage activity reflects the Mac host.")
             if (all.any { it.settings["procedure"] == "none" }) add("Cache state was uncontrolled.")
+            if (all.any { it.settings["cpu_sampling"] == "true" && it.samples.isEmpty() }) {
+                add("Some launches have no named CPU stacks. Their faults contribute no profile suggestions.")
+            }
             if (all.any { it.pages.isEmpty() }) add("Some launches have no attributed app pages. Check matching binaries.")
             if (baseline.size == 1 || candidate.size == 1) add("One launch cannot establish repeatability.")
         }
