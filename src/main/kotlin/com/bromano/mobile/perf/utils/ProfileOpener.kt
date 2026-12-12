@@ -40,6 +40,7 @@ open class ProfileOpener(
                 ProfilerFormat.INSTRUMENTS -> ProfileViewer.INSTRUMENTS
                 ProfilerFormat.SIMPLEPERF, ProfilerFormat.METHOD -> ProfileViewer.FIREFOX
             }
+        if (viewer == ProfileViewer.NONE) return
         if (viewer == ProfileViewer.INSTRUMENTS) {
             shell.runCommand("open -a Instruments ${shellQuote(trace.toAbsolutePath().toString())}")
             return
@@ -123,7 +124,7 @@ open class ProfileOpener(
         return when (viewer) {
             ProfileViewer.PERFETTO -> "${(perfettoUrl ?: "https://ui.perfetto.dev").trimEnd('/')}/#!/?url=$encoded"
             ProfileViewer.FIREFOX -> "https://profiler.firefox.com/from-url/$encoded"
-            ProfileViewer.INSTRUMENTS -> error("Instruments does not use a web viewer")
+            ProfileViewer.INSTRUMENTS, ProfileViewer.NONE -> error("No web viewer selected")
         }
     }
 

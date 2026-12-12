@@ -49,7 +49,7 @@ jobs:
 
       - name: Preserve build failure reports
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-failure-${{ github.run_attempt }}
           retention-days: 7
@@ -70,6 +70,21 @@ jobs:
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: latest-stable
+
+      - name: Start the newest available iPhone while Gradle prepares
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          if ! xcodebuild -checkFirstLaunchStatus; then
+            sudo xcodebuild -runFirstLaunch
+          fi
+          udid="$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-"))
+              | {version: (.key | split(".iOS-")[1] | split("-") | map(tonumber)),
+                 phone: first(.value[] | select(.name | startswith("iPhone")))}]
+            | max_by(.version).phone.udid')"
+          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid" || xcrun simctl bootstatus "$udid"
 
       - name: Set up JVM build
         uses: ./.github/actions/setup-build
@@ -94,13 +109,13 @@ jobs:
             if [ "$attempt" -eq 2 ]; then
               exit 1
             fi
-            echo "::warning::Xcode failed the live integration run; resetting Simulators and retrying once"
-            xcrun simctl shutdown all || true
+            echo "::warning::Xcode failed the live integration run; resetting the fixture Simulator and retrying once"
+            xcrun simctl shutdown "$IOS_SIMULATOR_UDID" || true
           done
 
       - name: Preserve iOS fixture failure evidence
         if: failure() || steps.ios-tests.outputs.had_failure == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-fixture-failure-${{ github.run_attempt }}
           retention-days: 7
@@ -128,19 +143,19 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run Perfetto and Simpleperf integration tests
+      - name: Test Android capture, sampling and heap dumps
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 35
+          api-level: "37.0"
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash scripts/run-android-integration.sh emulator-5554 35 4096
+          script: bash scripts/run-android-integration.sh emulator-5554 37 4096
 
       - name: Preserve Android fixture failure evidence
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-fixture-failure-${{ github.run_attempt }}
           retention-days: 7

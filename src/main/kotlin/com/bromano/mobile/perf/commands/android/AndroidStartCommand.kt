@@ -21,7 +21,7 @@ class AndroidStartCommand(
     private val config: Config,
     private val executor: ProfilerExecutor,
 ) : CliktCommand(name = "start") {
-    override fun help(context: Context) = "Run profiler over abitrary app session"
+    override fun help(context: Context) = "Run profiler over an arbitrary app session"
 
     private val profilerOption by androidProfilerOptions()
     private val outputPath by option("-o", "--out", help = "Output path for trace")
@@ -34,18 +34,10 @@ class AndroidStartCommand(
     // TODO: As-is, this will allow users to provide UI options which are not valid for certain profilers.
     // There doesn't seem to be an easy way to override this based on the ProfilerOptionGroup sub-class
     val profileViewerOverride by option("--ui", help = "Profile viewer to open trace in")
-        .enum<ProfileViewer>()
+        .enum<ProfileViewer>(ignoreCase = true)
 
     override fun run() {
-        val finalOutputPath =
-            outputPath
-                ?: Paths.get(
-                    "artifacts",
-                    "trace_out",
-                    "${profilerOption.format.name.lowercase()}-${LocalDateTime.now().format(
-                        DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm"),
-                    )}${defaultStartOutputSuffix(profilerOption.format)}",
-                )
+        val finalOutputPath = outputPath ?: defaultAndroidOutput(profilerOption.format)
         finalOutputPath.parent?.toFile()?.mkdirs()
 
         val finalPackageName =
@@ -66,6 +58,11 @@ class AndroidStartCommand(
             profileViewerOverride,
         )
     }
+}
+
+internal fun defaultAndroidOutput(format: ProfilerFormat): java.nio.file.Path {
+    val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss-SSS"))
+    return Paths.get("artifacts", "trace_out", "${format.name.lowercase()}-$timestamp${defaultStartOutputSuffix(format)}")
 }
 
 private fun defaultStartOutputSuffix(format: ProfilerFormat): String =

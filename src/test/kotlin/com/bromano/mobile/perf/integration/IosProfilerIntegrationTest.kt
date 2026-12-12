@@ -5,6 +5,7 @@ import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfiler
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfilerOptions
 import com.bromano.mobile.perf.utils.ShellExecutor
 import com.bromano.mobile.perf.utils.XcodeUtils
+import com.bromano.mobile.perf.utils.shellQuote
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -18,6 +19,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeBytes
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class IosProfilerIntegrationTest {
@@ -49,16 +51,16 @@ class IosProfilerIntegrationTest {
 
         try {
             if (!wasBooted) {
-                shell.runCommand("xcrun simctl boot ${quote(deviceId)}", ignoreErrors = true)
+                shell.runCommand("xcrun simctl boot ${shellQuote(deviceId)}", ignoreErrors = true)
             }
-            shell.runCommand("xcrun simctl bootstatus ${quote(deviceId)} -b")
+            shell.runCommand("xcrun simctl bootstatus ${shellQuote(deviceId)} -b")
             buildFixtureApp(app)
-            shell.runCommand("xcrun simctl install ${quote(deviceId)} ${quote(app.toString())}")
+            shell.runCommand("xcrun simctl install ${shellQuote(deviceId)} ${shellQuote(app.toString())}")
 
             val xcodeUtils = XcodeUtils(deviceId, shell, awaitStop = { Thread.sleep(3_000) })
             assertTrue(xcodeUtils.isAppInstalled(bundleIdentifier))
 
-            shell.runCommand("xcrun simctl terminate ${quote(deviceId)} ${quote(bundleIdentifier)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
             val launchTrace = workspace.resolve("launch.trace")
             val timeProfilerOptions = InstrumentsProfilerOptions(timeLimit = "2s")
             InstrumentsProfiler(xcodeUtils, timeProfilerOptions)
@@ -66,8 +68,7 @@ class IosProfilerIntegrationTest {
             assertTraceCreated(launchTrace, "time-profile")
             val launchProcessId = requireNotNull(xcodeUtils.lastRecordedProcessId)
 
-            xcodeUtils.launchApp(bundleIdentifier)
-            Thread.sleep(1_000)
+            val attachPid = requireNotNull(xcodeUtils.launchApp(bundleIdentifier))
             assertTrue(xcodeUtils.isAppRunning(bundleIdentifier))
             val attachTrace = workspace.resolve("attach.trace")
             val signpostOptions =
@@ -78,6 +79,7 @@ class IosProfilerIntegrationTest {
                 )
             InstrumentsProfiler(xcodeUtils, signpostOptions)
                 .execute(bundleIdentifier, attachTrace)
+            assertEquals(attachPid, xcodeUtils.lastRecordedProcessId)
             assertTraceCreated(attachTrace, "os-signpost")
             assertFixtureSignpostsEmitted(deviceId, launchProcessId)
 
@@ -87,16 +89,16 @@ class IosProfilerIntegrationTest {
                     launchTrace,
                     processId = launchProcessId,
                 )
-            assertTrue(profile.threads.isNotEmpty(), "converted Gecko profile should contain sampled threads")
+            assertEquals(setOf(launchProcessId), profile.threads.map { it.pid }.toSet())
             assertTrue(
-                profile.threads.any { it.name.contains("MperfFixture") && it.pid > 0 },
+                profile.threads.any { it.name.contains("MperfFixture") && it.samples.data.isNotEmpty() },
                 "converted Gecko profile should contain fixture samples with a process ID",
             )
         } finally {
-            shell.runCommand("xcrun simctl terminate ${quote(deviceId)} ${quote(bundleIdentifier)}", ignoreErrors = true)
-            shell.runCommand("xcrun simctl uninstall ${quote(deviceId)} ${quote(bundleIdentifier)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl uninstall ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
             if (!wasBooted) {
-                shell.runCommand("xcrun simctl shutdown ${quote(deviceId)}", ignoreErrors = true)
+                shell.runCommand("xcrun simctl shutdown ${shellQuote(deviceId)}", ignoreErrors = true)
             }
             if (artifactDirectory == null) {
                 workspace.toFile().deleteRecursively()
@@ -112,9 +114,9 @@ class IosProfilerIntegrationTest {
         val architecture = shell.runCommand("uname -m")
         val target = "$architecture-apple-ios17.0-simulator"
         shell.runCommand(
-            "xcrun --sdk iphonesimulator clang -fobjc-arc -target ${quote(target)} " +
-                "-framework UIKit -framework Foundation ${quote(app.resolve("main.m").toString())} " +
-                "-o ${quote(app.resolve("MperfFixture").toString())}",
+            "xcrun --sdk iphonesimulator clang -fobjc-arc -target ${shellQuote(target)} " +
+                "-framework UIKit -framework Foundation ${shellQuote(app.resolve("main.m").toString())} " +
+                "-o ${shellQuote(app.resolve("MperfFixture").toString())}",
         )
     }
 
@@ -149,7 +151,7 @@ class IosProfilerIntegrationTest {
 
     private fun isBooted(deviceId: String): Boolean =
         shell
-            .runCommand("xcrun simctl list devices ${quote(deviceId)} --json")
+            .runCommand("xcrun simctl list devices ${shellQuote(deviceId)} --json")
             .contains("\"state\" : \"Booted\"")
 
     private fun assertTraceCreated(
@@ -160,7 +162,7 @@ class IosProfilerIntegrationTest {
         assertTrue(path.listDirectoryEntries().isNotEmpty(), "expected non-empty Instruments trace at $path")
         val toc =
             shell.runCommand(
-                "xcrun xctrace export --input ${quote(path.toString())} --toc",
+                "xcrun xctrace export --input ${shellQuote(path.toString())} --toc",
                 redirectOutput = ProcessBuilder.Redirect.PIPE,
                 redirectError = ProcessBuilder.Redirect.PIPE,
             )
@@ -174,8 +176,8 @@ class IosProfilerIntegrationTest {
         val predicate = "subsystem == \"$FIXTURE_LOG_SUBSYSTEM\" AND processID == $processId"
         val signposts =
             shell.runCommand(
-                "xcrun simctl spawn ${quote(deviceId)} log show --last 2m --style compact --info --debug " +
-                    "--signpost --predicate ${quote(predicate)}",
+                "xcrun simctl spawn ${shellQuote(deviceId)} log show --last 2m --style compact --info --debug " +
+                    "--signpost --predicate ${shellQuote(predicate)}",
                 redirectOutput = ProcessBuilder.Redirect.PIPE,
                 redirectError = ProcessBuilder.Redirect.PIPE,
             )
@@ -185,8 +187,6 @@ class IosProfilerIntegrationTest {
                 "export excerpt: ${signposts.take(2_000)}",
         )
     }
-
-    private fun quote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 
     private companion object {
         const val FIXTURE_LOG_SUBSYSTEM = "com.bromano.mperf.integration.fixture"
