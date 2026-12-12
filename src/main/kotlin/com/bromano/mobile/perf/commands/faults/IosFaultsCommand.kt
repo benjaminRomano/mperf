@@ -30,6 +30,9 @@ class IosFaultsCommand(
     private val bundleIdentifier by option("-b", "--bundle", help = "Bundle identifier")
     private val app by option("--app", help = "Built .app bundle to install before capture")
         .path(mustExist = true, canBeDir = true, canBeFile = false)
+    private val dsyms by option("--dsym", help = "App or dylib dSYM bundle or DWARF file. Repeat for multiple images")
+        .path(mustExist = true)
+        .multiple()
     private val appBinaryName by option("--app-binary-name", help = "Executable used to identify app stack frames")
     private val device by option("-d", "--device", help = "Simulator or physical-device name/UDID")
     private val output by option("-o", "--out", help = "Capture output directory")
@@ -121,6 +124,7 @@ class IosFaultsCommand(
                     bundleIdentifier = finalBundle,
                     app = app?.absoluteNormalized(),
                     appBinaryName = appBinaryName,
+                    dsyms = dsyms.map { it.absoluteNormalized() },
                     device = finalDevice,
                     output = finalOutput,
                     cachePolicy = cachePolicy,

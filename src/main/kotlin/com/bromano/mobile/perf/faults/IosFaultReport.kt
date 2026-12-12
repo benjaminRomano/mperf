@@ -79,6 +79,12 @@ internal class IosFaultReport(
                         "attribution" to attribution,
                         "code" to row.names("read_code_json"),
                         "pageCode" to pageCode,
+                        "pageRanges" to
+                            row["read_page_ranges_json"]
+                                ?.takeIf(String::isNotBlank)
+                                ?.let {
+                                    Json.mapper.readValue(it, List::class.java)
+                                }.orEmpty(),
                         "pageCodeCount" to pageCodeCount,
                         "page" to offset?.div(pageSize),
                         "thread" to "${row["thread"].orEmpty().ifBlank { "unnamed" }} (${row["tid"].orEmpty().ifBlank { "?" }})",
@@ -144,7 +150,10 @@ internal class IosFaultReport(
                 "Page symbols identify instruction symbols starting on that file page. Page-aligned events cannot identify which function was accessed. Stacks describe the executing code.",
                 "Pages outside the app bundle list up to ${IosMachO.SYSTEM_PAGE_SYMBOL_LIMIT} names and retain the full count.",
                 "Stack columns count faults, not time. Summed VM operation durations are not startup wall time.",
-            ) + (metadata["capture_quality_warnings"] as? List<*>).orEmpty(),
+            ) +
+                (stats["unmatched_dsyms"] as? List<*>).orEmpty().map {
+                    "No UUID-matched debug symbols loaded for $it."
+                } + (metadata["capture_quality_warnings"] as? List<*>).orEmpty(),
             "provenance" to metadata,
         )
     }

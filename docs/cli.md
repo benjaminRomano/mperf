@@ -63,6 +63,7 @@
 |---|---|---|
 | --bundle, -b | text | Bundle identifier |
 | --app | path | Built .app bundle to install before capture |
+| --dsym | path | App or dylib dSYM bundle or DWARF file. Repeat for multiple images |
 | --app-binary-name | text | Executable used to identify app stack frames |
 | --device, -d | text | Simulator or physical-device name/UDID |
 | --out, -o | path | Capture output directory |

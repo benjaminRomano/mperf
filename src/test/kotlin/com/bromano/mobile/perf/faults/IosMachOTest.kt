@@ -91,6 +91,20 @@ class IosMachOTest {
     }
 
     @Test
+    fun `dSYM must match the UUID and the installed image supplies file coordinates`() {
+        val image = IosMachO.parse(machoFixture(), "arm64")!!.copy(code = java.util.TreeMap())
+        val debug = machoFixture()
+        val b = ByteBuffer.wrap(debug).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(12, 10)
+        b.putLong(104, 0)
+        assertNull(IosMachO.parse(debug, "arm64"))
+        assertEquals(listOf("_launch"), IosMachO.parse(debug, "arm64", image)?.code?.get(528L))
+        assertNull(IosMachO.parse(debug, "x86_64", image))
+        b.putLong(40, 0)
+        assertNull(IosMachO.parse(debug, "arm64", image))
+    }
+
+    @Test
     fun `rejects symbol records outside the slice`() {
         val data = machoFixture()
         ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(300, Int.MAX_VALUE)

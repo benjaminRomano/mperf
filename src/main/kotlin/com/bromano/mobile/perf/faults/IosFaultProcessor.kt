@@ -63,6 +63,7 @@ internal class IosFaultProcessor {
     fun process(
         output: Path,
         localApp: Path? = null,
+        dsyms: List<Path> = emptyList(),
     ) {
         val metadataPath = output.resolve("capture_metadata.json")
         require(Files.isRegularFile(metadataPath)) { "Missing iOS capture metadata: $metadataPath" }
@@ -102,13 +103,17 @@ internal class IosFaultProcessor {
                 .map { it.binary }
                 .toSet()
         val bundleRoot = explicitBundleRoot.ifBlank { inferBundleRoot(binaries, appBinaryName) }
-        val images = IosMachO.Resolver(binaries, pageSize, bundleRoot, localApp)
+        val images = IosMachO.Resolver(binaries, pageSize, bundleRoot, localApp, dsyms)
         val rows =
             events.mapIndexed { index, event ->
                 eventRow(index + 1, event, first, appBinaryName, bundleRoot, images)
             }
         val majorRows = rows.filter { it["fault_class"] == "Major" }
         val summaries = summarize(majorRows, pageSize)
+        val appCodePages =
+            rows
+                .filter { it["read_file_is_bundle_owned"] == true && it["read_page_has_code"] == true }
+                .distinctBy { it["read_file"] to (it["read_file_offset"] as Long) / pageSize }
         Csv.write(output.resolve("page_fault_events.csv"), eventFields, rows)
         Csv.write(output.resolve("major_page_fault_events.csv"), eventFields, majorRows)
         Csv.write(output.resolve("major_page_fault_code_summary.csv"), summaryFields, summaries)
@@ -122,6 +127,10 @@ internal class IosFaultProcessor {
                 "schema_version" to 1,
                 "target_pid" to targetPid,
                 "event_count" to rows.size,
+                "matched_dsyms" to images.matchedDsyms.size,
+                "unmatched_dsyms" to images.unmatchedDsyms,
+                "app_code_pages" to appCodePages.size,
+                "named_app_code_pages" to appCodePages.count { it["read_page_code_json"] != "[]" },
                 "excluded_launcher_events" to start,
                 "class_counts" to classCounts,
                 "operation_counts" to operationCounts,
@@ -145,6 +154,7 @@ internal class IosFaultProcessor {
             )
         Json.write(output.resolve("page_fault_stats.json"), stats)
         metadata["app_bundle_root"] = bundleRoot
+        metadata["image_uuids"] = images.imageUuids
         metadata["stats"] = stats
         metadata["processing_engine"] = "kotlin"
         metadata["processing_status"] = "complete"
@@ -273,6 +283,8 @@ internal class IosFaultProcessor {
         fun child(tag: String): Any? = row.children.firstOrNull { it.tag == tag }?.value
         val process = child("process") as? ProcessInfo ?: return null
         if (process.pid != targetPid) return null
+        val thread = child("thread") as? ThreadInfo
+        if (thread?.process?.pid != null && thread.process.pid != targetPid) return null
         val operation = child("vm-op")?.toString().orEmpty()
         val faultClass =
             when (operation) {
@@ -295,7 +307,7 @@ internal class IosFaultProcessor {
             address = address,
             sizeBytes = (child("size-in-bytes") as? Number)?.toLong() ?: 0,
             durationNs = (child("duration") as? Number)?.toLong() ?: 0,
-            thread = child("thread") as? ThreadInfo ?: ThreadInfo("", null, process),
+            thread = thread?.copy(process = process) ?: ThreadInfo("", null, process),
             tagged = child("tagged-backtrace") as? TaggedBacktrace ?: TaggedBacktrace("", emptyList()),
         )
     }
@@ -462,6 +474,7 @@ internal class IosFaultProcessor {
                 "read_code_json",
                 "read_page_code_json",
                 "read_page_code_count",
+                "read_page_ranges_json",
                 "read_file_offset",
                 "read_section_is_code",
                 "read_file_is_bundle_owned",

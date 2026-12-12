@@ -47,9 +47,10 @@ internal object IosMachO {
     fun parse(
         data: ByteArray,
         arch: String,
+        symbolsFor: Image? = null,
     ): Image? =
         try {
-            parseChecked(data, arch)
+            parseChecked(data, arch, symbolsFor)
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: IndexOutOfBoundsException) {
@@ -59,6 +60,7 @@ internal object IosMachO {
     private fun parseChecked(
         data: ByteArray,
         arch: String,
+        symbolsFor: Image?,
     ): Image? {
         val cpu =
             when (arch) {
@@ -86,6 +88,7 @@ internal object IosMachO {
         }
         val b = ByteBuffer.wrap(data).limit(end).order(ByteOrder.LITTLE_ENDIAN)
         require(b.getInt(start) == 0xfeedfacf.toInt() && b.getInt(start + 4) == cpu)
+        require((b.getInt(start + 12) == 0xa) == (symbolsFor != null)) // MH_DSYM
         val count = b.getInt(start + 16)
         val commandSize = b.getInt(start + 20)
         require(count in 0..10000 && commandSize >= 0 && commandSize <= end - start - 32)
@@ -117,7 +120,7 @@ internal object IosMachO {
                 require(size == 24 && symtab == null)
                 symtab = cursor
             }
-            if (command == 0x19) {
+            if (command == 0x19 && symbolsFor == null) {
                 require(size >= 72)
                 val segment = name(cursor + 8)
                 val address = b.getLong(cursor + 24)
@@ -159,6 +162,15 @@ internal object IosMachO {
             cursor += size
         }
         require(cursor == commandEnd)
+        if (symbolsFor != null) {
+            // A dSYM carries unslid nlist addresses, but only the loaded binary defines file bytes.
+            if (uuid != symbolsFor.uuid) return null
+            val extra = codeSymbols(b, start, symtab ?: return null, symbolsFor.sections)
+            if (extra.isEmpty()) return null
+            val combined = TreeMap<Long, List<String>>(symbolsFor.code)
+            extra.forEach { (offset, names) -> combined[offset] = (combined[offset].orEmpty() + names).distinct() }
+            return symbolsFor.copy(code = combined)
+        }
         val code = symtab?.let { codeSymbols(b, start, it, sections) } ?: TreeMap()
         return Image(uuid ?: return null, base ?: return null, sections, segments, code)
     }
@@ -211,6 +223,7 @@ internal object IosMachO {
         private val pageSize: Long,
         private val bundleRoot: String = "",
         private val localApp: Path? = null,
+        dsyms: List<Path> = emptyList(),
     ) {
         private data class Mapping(
             val file: String,
@@ -219,6 +232,19 @@ internal object IosMachO {
             val start: Long,
         )
 
+        private val debugFiles =
+            dsyms.flatMap { path ->
+                if (Files.isRegularFile(path)) {
+                    listOf(path)
+                } else {
+                    val dwarf = path.resolve("Contents/Resources/DWARF")
+                    require(Files.isDirectory(dwarf)) { "Expected a dSYM bundle or DWARF file: $path" }
+                    Files.list(dwarf).use { files -> files.filter(Files::isRegularFile).sorted().toList() }
+                }
+            }
+        val imageUuids = sortedMapOf<String, String>()
+        val matchedDsyms = mutableSetOf<Path>()
+        val unmatchedDsyms get() = debugFiles.filterNot(matchedDsyms::contains).map { it.fileName.toString() }
         val boundaries = linkedMapOf<String, List<Map<String, Any?>>>()
         private val mappings =
             buildList {
@@ -228,7 +254,16 @@ internal object IosMachO {
                         binary.loadAddress.let { if (it.startsWith("0x")) it.drop(2).toLongOrNull(16) else it.toLongOrNull() }
                             ?: return@forEach
                     if (load < 0) return@forEach
-                    val image = loadImage(binary) ?: return@forEach
+                    var image = loadImage(binary) ?: return@forEach
+                    if (bundleRoot.isNotBlank() && binary.path.startsWith("$bundleRoot/")) {
+                        imageUuids[binary.path.removePrefix("$bundleRoot/")] = image.uuid
+                        for (debug in debugFiles) {
+                            if (Files.size(debug) > 512L * 1024 * 1024) continue
+                            image = parse(Files.readAllBytes(debug), binary.arch, image) ?: continue
+                            matchedDsyms.add(debug)
+                            break
+                        }
+                    }
                     val slide = load - image.base
                     for (segment in image.segments) {
                         val mapped = segment.address + slide
@@ -294,7 +329,16 @@ internal object IosMachO {
                     }
             val appOwned = bundleRoot.isNotBlank() && file.startsWith("$bundleRoot/")
             val pageNames = if (appOwned) names else names.take(SYSTEM_PAGE_SYMBOL_LIMIT)
+            val ranges =
+                if (appOwned && page != null) {
+                    image.code.subMap(page, page + pageSize).flatMap { (start, labels) ->
+                        labels.map { mapOf("name" to it, "start" to start) }
+                    }
+                } else {
+                    emptyList()
+                }
             return mapOf(
+                "read_page_ranges_json" to Json.mapper.writeValueAsString(ranges),
                 "read_file" to file,
                 "read_file_offset" to offset,
                 "read_segment" to segment.name,
