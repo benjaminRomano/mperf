@@ -517,6 +517,8 @@ scripts/test.sh android.discovery
 scripts/test.sh android.start        # all ad hoc profilers
 scripts/test.sh android.collect.perfetto
 scripts/test.sh android.collect.heap  # trace, CPU samples and HPROF together
+scripts/test.sh android.faults       # rooted startup capture and window checks
+scripts/test.sh android.compatibility # profiler and rooted fault suites together
 scripts/test.sh ios                  # live capture and saved trace conversion
 scripts/test.sh ios.capture
 scripts/test.sh ios.convert
@@ -572,7 +574,7 @@ This workflow configuration is not evidence of a successful physical-hardware ru
 and artifacts before claiming device compatibility. For a local dedicated emulator run after installing the NDK:
 
 ```bash
-bash scripts/run-android-integration.sh emulator-5554 35 4096 emulator faults
+bash scripts/run-android-integration.sh emulator-5554 35 4096 emulator compatibility
 ```
 
 ## Releasing
