@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.HexFormat
 import java.util.SortedSet
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -37,6 +38,7 @@ internal object AndroidBinary {
     data class Elf(
         val segments: List<Region> = emptyList(),
         val sections: List<Region> = emptyList(),
+        val identity: String? = null,
     )
 
     private class Bytes(
@@ -88,22 +90,40 @@ internal object AndroidBinary {
             require(shCount == 0 || shSize >= if (wide) 64 else 40)
             b.bounds(ph, phCount.toLong() * phSize)
             b.bounds(sh, shCount.toLong() * shSize)
+            val ids = mutableSetOf<String>()
+
+            fun notes(
+                offset: Long,
+                size: Long,
+            ) {
+                var at = offset
+                val end = offset + size
+                while (at <= end - 12) {
+                    val nameSize = b.u32(at)
+                    val length = b.u32(at + 4)
+                    val payload = at + 12 + ((nameSize + 3) and -4L)
+                    if (payload > end - length) return
+                    if (nameSize == 4L && b.u32(at + 8) == 3L && b.u32(at + 12) == 0x00554e47L && length in 1..128) {
+                        val id = HexFormat.of().formatHex(data, payload.toInt(), (payload + length).toInt())
+                        ids += "${data[4]}:${b.u16(18)}:$id"
+                    }
+                    at = payload + ((length + 3) and -4L)
+                }
+            }
+
             val segments =
                 (0 until phCount).mapNotNull { i ->
                     val at = ph + i * phSize
                     val offset = if (wide) b.u64(at + 8) else b.u32(at + 4)
                     val address = if (wide) b.u64(at + 16) else b.u32(at + 8)
                     val size = if (wide) b.u64(at + 32) else b.u32(at + 16)
-                    if (b.u32(at) == 1L &&
-                        size > 0 &&
-                        offset <= data.size.toLong() - size
-                    ) {
-                        Region(offset, offset + size, "PT_LOAD", address)
-                    } else {
-                        null
-                    }
+                    if (size == 0L || offset > data.size.toLong() - size) return@mapNotNull null
+                    if (b.u32(at) == 4L) notes(offset, size)
+                    if (b.u32(at) != 1L) return@mapNotNull null
+                    val flags = b.u32(at + if (wide) 4 else 24)
+                    Region(offset, offset + size, "PT_LOAD", address, executable = flags and 1L != 0L)
                 }
-            if (shCount == 0 || namesIndex >= shCount) return Elf(segments)
+            if (shCount == 0 || namesIndex >= shCount) return Elf(segments, identity = ids.singleOrNull())
 
             fun field(
                 at: Long,
@@ -147,10 +167,11 @@ internal object AndroidBinary {
                     ) {
                         return@map null
                     }
+                    if (kind == 7L) notes(offset, size)
                     val label = name(namesAt, namesSize, nameIndex) ?: return@map null
                     Region(offset, offset + size, label, address, flags and 4L != 0L)
                 }
-            val elf = Elf(segments, sections.filterNotNull())
+            val elf = Elf(segments, sections.filterNotNull(), ids.singleOrNull())
             if (onFunction == null || b.u16(16) !in 2..3) return elf
 
             // Symbol values in ET_EXEC and ET_DYN are virtual addresses. Only sized STT_FUNC
@@ -465,8 +486,14 @@ internal object AndroidBinary {
         faults: List<Map<String, Any?>>,
         pageSize: Long,
         mapping: R8Mapping? = null,
+        symbols: AndroidNativeSymbols? = null,
     ): List<String> {
         val warnings = mutableListOf<String>()
+
+        fun nativeImage(
+            bytes: ByteArray,
+            index: (Region) -> Unit,
+        ): Elf = elf(bytes, index).also { symbols?.index(it, index) }
         val oat = AndroidOat.load(output, artifacts, warnings, mapping)
         val details = mutableListOf<Map<String, Any?>>()
         // Reuse the verified VDEX ranges, ZIP directory and mapped events from processing.
@@ -496,7 +523,7 @@ internal object AndroidBinary {
             if (archive == null) {
                 // OAT code must come from the hash-bound device dump, never generic ELF symbols.
                 val art = remote.endsWith(".odex") || remote.endsWith(".oat")
-                val binary = if (art) elf(data) else elf(data) { index(methods, it) }
+                val binary = if (art) elf(data) else nativeImage(data) { index(methods, it) }
                 sections += binary.sections
             } else {
                 for (entry in archive) {
@@ -524,7 +551,7 @@ internal object AndroidBinary {
                         }
                     } else if (entry.name.endsWith(".so")) {
                         val library =
-                            elf(data.copyOfRange(base.toInt(), entry.dataEnd.toInt())) {
+                            nativeImage(data.copyOfRange(base.toInt(), entry.dataEnd.toInt())) {
                                 index(methods, it.inArchive("${entry.name}: ${it.name}"))
                             }
                         sections += library.sections.map { it.inArchive("${entry.name} ${it.name}") }
@@ -625,6 +652,7 @@ internal object AndroidBinary {
         output: Path,
         artifacts: Map<String, Path>,
         preferredExecutable: Path?,
+        symbols: AndroidNativeSymbols? = null,
     ): List<String> {
         val warnings = mutableListOf<String>()
         val executable = findSymbolizer(preferredExecutable)
@@ -637,7 +665,8 @@ internal object AndroidBinary {
             .forEach { (remote, frames) ->
                 try {
                     val local = artifacts.getValue(remote)
-                    val segments = elf(Files.readAllBytes(local)).segments
+                    val binary = elf(Files.readAllBytes(local))
+                    val segments = binary.segments
                     val addresses = linkedMapOf<Long, Long>()
                     frames.forEach { row ->
                         val offset = row.getValue("file_offset").toLong()
@@ -648,7 +677,7 @@ internal object AndroidBinary {
                         ProcessBuilder(
                             executable.toString(),
                             "--obj",
-                            local.toString(),
+                            (symbols?.file(binary) ?: local).toString(),
                             "--output-style=JSON",
                             "--no-inlines",
                             "--demangle",

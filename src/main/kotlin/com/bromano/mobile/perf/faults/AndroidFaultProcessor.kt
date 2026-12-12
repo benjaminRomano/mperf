@@ -54,6 +54,7 @@ internal class AndroidFaultProcessor {
     fun process(
         output: Path,
         mapping: Path? = null,
+        nativeSymbols: List<Path> = emptyList(),
     ) {
         val metadataPath = output.resolve("capture_metadata.json")
         require(Files.isRegularFile(metadataPath)) { "Missing capture_metadata.json in $output" }
@@ -150,10 +151,13 @@ internal class AndroidFaultProcessor {
         writeFileSizes(output, inodes.sizes, sectionEntries)
         val fileBacked = allFaults.filter { it["mapping_kind"] == "file" }
         val r8 = mapping?.let { R8Mapping(it, metadata["package"].toString()) }
-        val binaryWarnings = AndroidBinary.enrich(output, artifacts, sectionEntries, allFaults, pageSize, r8)
+        val symbols = AndroidNativeSymbols(nativeSymbols)
+        val binaryWarnings = AndroidBinary.enrich(output, artifacts, sectionEntries, allFaults, pageSize, r8, symbols)
         metadata["warnings"] = (metadata["warnings"] as? List<*>).orEmpty() +
             binaryWarnings +
-            AndroidBinary.symbolize(output, artifacts, metadata["llvm_symbolizer"]?.toString()?.let(Path::of))
+            AndroidBinary.symbolize(output, artifacts, metadata["llvm_symbolizer"]?.toString()?.let(Path::of), symbols) +
+            symbols.warnings
+        metadata["native_symbol_matches"] = symbols.matches
         metadata["callchain_results"] = callchainResults
         metadata["faults"] =
             mapOf(

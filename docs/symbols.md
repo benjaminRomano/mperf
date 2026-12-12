@@ -34,3 +34,16 @@ The fault offsets alone cannot reconstruct inlined source frames or line numbers
 The `name` reflects a matching mapping, while `profile` retains the exact packaged
 DEX descriptor for ART. ODEX ranges require the device's oatdump output and
 matching APK, VDEX and ODEX hashes. Aliases can share one instruction range.
+
+## Android native libraries
+
+```sh
+mperf faults android --skip-collect --out startup --native-symbols path/to/unstripped
+```
+
+Repeat `--native-symbols` with unstripped ELF files or directories containing
+`.so` files. The analyzer requires a unique GNU build ID match with the same ELF
+class and machine. Each supplied file is limited to 512 MiB. It translates function
+addresses back into the captured binary, including stored libraries inside APKs.
+Standalone native stack frames can also use the matching image with
+`llvm-symbolizer`. See `native_symbol_matches` in `capture_metadata.json`.

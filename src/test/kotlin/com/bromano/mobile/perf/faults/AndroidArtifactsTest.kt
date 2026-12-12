@@ -15,8 +15,7 @@ class AndroidArtifactsTest {
     @TempDir
     lateinit var directory: Path
 
-    @Test
-    fun `only sized ELF functions in executable sections name the faulted bytes`() {
+    private fun elfFixture(): ByteArray {
         val data = ByteArray(768)
         val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         b.put(byteArrayOf(127, 69, 76, 70, 2, 1))
@@ -72,6 +71,12 @@ class AndroidArtifactsTest {
         symbol(4, 2, 0x1020, 8)
         symbol(5, 1, 0x101c, 8)
 
+        return data
+    }
+
+    @Test
+    fun `only sized ELF functions in executable sections name the faulted bytes`() {
+        val data = elfFixture()
         for (base in listOf(0L, 16_384L)) {
             val remote = if (base == 0L) "libapp.so" else "base.apk"
             val local = Files.write(directory.resolve(remote), ByteArray(base.toInt()) + data)
@@ -91,6 +96,52 @@ class AndroidArtifactsTest {
                 assertEquals(i < 4, detail.path("is_code").asBoolean())
             }
         }
+    }
+
+    @Test
+    fun `stripped libraries require matching build ID and ABI and keep installed file offsets`() {
+        val debug = elfFixture().copyOf(832)
+        ByteBuffer.wrap(debug).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(18, 183)
+            putLong(32, 704)
+            putShort(54, 56)
+            putShort(56, 1)
+            putInt(704, 4) // PT_NOTE
+            putLong(712, 760)
+            putLong(736, 20)
+            putInt(760, 4)
+            putInt(764, 4)
+            putInt(768, 3)
+            putInt(772, 0x00554e47)
+            putInt(776, 42)
+        }
+        val file = Files.write(directory.resolve("unstripped.so"), debug)
+        val symbols = AndroidNativeSymbols(listOf(file))
+        val stripped = debug.copyOf()
+        val header = ByteBuffer.wrap(stripped).order(ByteOrder.LITTLE_ENDIAN)
+        header.putInt(324, 0)
+        header.putLong(152, 384)
+        val entry = ArchiveEntry("lib/arm64-v8a/libapp.so", 0, 4096, 4928, 832, 832, "stored", 0)
+        val apk = Files.write(directory.resolve("base.apk"), ByteArray(4096) + stripped)
+        val row = mapOf("sequence" to 1, "file_name" to "base.apk", "offset" to 4484L)
+        AndroidBinary.enrich(directory, mapOf("base.apk" to apk), mapOf("base.apk" to listOf(entry)), listOf(row), 4096, symbols = symbols)
+        val range =
+            Json.mapper
+                .readTree(directory.resolve("fault_details.json").toFile())
+                .single()
+                .path("page_ranges")
+                .single()
+        assertEquals(4484, range.path("start").asInt())
+        assertEquals(4492, range.path("end").asInt())
+        assertEquals("${entry.name}: start", range.path("name").asText())
+        assertEquals(listOf("unstripped.so"), symbols.matches)
+        header.putInt(776, 43)
+        assertNull(symbols.file(AndroidBinary.elf(stripped)))
+        header.putInt(776, 42)
+        header.putShort(18, 62)
+        assertNull(symbols.file(AndroidBinary.elf(stripped)))
+        header.putInt(764, Int.MAX_VALUE)
+        assertNull(AndroidBinary.elf(stripped).identity)
     }
 
     @Test
