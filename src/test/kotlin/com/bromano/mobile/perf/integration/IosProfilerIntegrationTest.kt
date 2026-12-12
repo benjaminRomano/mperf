@@ -1,5 +1,6 @@
 package com.bromano.mobile.perf.integration
 
+import com.bromano.mobile.perf.faults.Json
 import com.bromano.mobile.perf.gecko.InstrumentsConverter
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfiler
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfilerOptions
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
@@ -32,44 +34,22 @@ class IosProfilerIntegrationTest {
             java.lang.Boolean.getBoolean("mperf.integration.ios.enabled"),
             "Set -Dmperf.integration.ios.enabled=true to run iOS simulator integration tests",
         )
-        check(System.getProperty("os.name").startsWith("Mac")) { "iOS integration tests require macOS" }
-        shell.runCommand("xcodebuild -version")
-
-        val requestedDevice = System.getProperty("mperf.integration.ios.device")
-        val simulator = requestedDevice ?: findSimulator()
-        val deviceId = requireNotNull(simulator) { "No available iOS simulator runtime found" }
-        val wasBooted = isBooted(deviceId)
-        val artifactDirectory = IntegrationArtifacts.directory("ios")
-        val workspace =
-            if (artifactDirectory == null) {
-                createTempDirectory("mperf-ios-integration")
-            } else {
-                Files.createTempDirectory(artifactDirectory, "fixture-")
-            }
-        val app = workspace.resolve("MperfFixture.app")
-        val bundleIdentifier = "com.bromano.mperf.integration.fixture"
-
-        try {
-            if (!wasBooted) {
-                shell.runCommand("xcrun simctl boot ${shellQuote(deviceId)}", ignoreErrors = true)
-            }
-            shell.runCommand("xcrun simctl bootstatus ${shellQuote(deviceId)} -b")
-            buildFixtureApp(app)
+        withFixture { deviceId, app, workspace ->
             shell.runCommand("xcrun simctl install ${shellQuote(deviceId)} ${shellQuote(app.toString())}")
 
             val xcodeUtils = XcodeUtils(deviceId, shell, awaitStop = { Thread.sleep(3_000) })
-            assertTrue(xcodeUtils.isAppInstalled(bundleIdentifier))
+            assertTrue(xcodeUtils.isAppInstalled(FIXTURE_BUNDLE_ID))
 
-            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(FIXTURE_BUNDLE_ID)}", ignoreErrors = true)
             val launchTrace = workspace.resolve("launch.trace")
             val timeProfilerOptions = InstrumentsProfilerOptions(timeLimit = "2s")
             InstrumentsProfiler(xcodeUtils, timeProfilerOptions)
-                .execute(bundleIdentifier, launchTrace)
+                .execute(FIXTURE_BUNDLE_ID, launchTrace)
             assertTraceCreated(launchTrace, "time-profile")
             val launchProcessId = requireNotNull(xcodeUtils.lastRecordedProcessId)
 
-            val attachPid = requireNotNull(xcodeUtils.launchApp(bundleIdentifier))
-            assertTrue(xcodeUtils.isAppRunning(bundleIdentifier))
+            val attachPid = requireNotNull(xcodeUtils.launchApp(FIXTURE_BUNDLE_ID))
+            assertTrue(xcodeUtils.isAppRunning(FIXTURE_BUNDLE_ID))
             val attachTrace = workspace.resolve("attach.trace")
             val signpostOptions =
                 InstrumentsProfilerOptions(
@@ -78,7 +58,7 @@ class IosProfilerIntegrationTest {
                     timeLimit = "2s",
                 )
             InstrumentsProfiler(xcodeUtils, signpostOptions)
-                .execute(bundleIdentifier, attachTrace)
+                .execute(FIXTURE_BUNDLE_ID, attachTrace)
             assertEquals(attachPid, xcodeUtils.lastRecordedProcessId)
             assertTraceCreated(attachTrace, "os-signpost")
             assertFixtureSignpostsEmitted(deviceId, launchProcessId)
@@ -94,9 +74,89 @@ class IosProfilerIntegrationTest {
                 profile.threads.any { it.name.contains("MperfFixture") && it.samples.data.isNotEmpty() },
                 "converted Gecko profile should contain fixture samples with a process ID",
             )
+        }
+    }
+
+    @Test
+    @Timeout(value = 20, unit = TimeUnit.MINUTES)
+    fun captures_startup_faults() {
+        assumeTrue(java.lang.Boolean.getBoolean("mperf.integration.ios.faults.enabled"))
+        val jar = Path.of("build/libs").listDirectoryEntries("*-all.jar").single()
+        withFixture { deviceId, app, workspace ->
+            val output = workspace.resolve("faults")
+            // Run the packaged command outside Gradle's test worker. Even a short host VM export can be hundreds of MiB.
+            shell.runArguments(
+                listOf(
+                    "java",
+                    "-jar",
+                    jar.toString(),
+                    "faults",
+                    "ios",
+                    "--device",
+                    deviceId,
+                    "--app",
+                    app.toString(),
+                    "--cache-policy",
+                    "none",
+                    "--settle-seconds",
+                    "1",
+                    "--time-limit",
+                    "3",
+                    "--out",
+                    output.toString(),
+                    "--no-open",
+                ),
+                timeout = Duration.ofMinutes(15),
+            )
+            val metadata = Json.readMap(output.resolve("capture_metadata.json"))
+            assertEquals(FIXTURE_BUNDLE_ID, metadata["bundle_id"])
+            assertEquals("complete", metadata["processing_status"])
+            assertEquals(true, (metadata["capture_lifecycle"] as Map<*, *>)["readiness_preceded_launch"])
+            assertTrue(Files.size(output.resolve("report.html")) > 0)
+
+            val pid = (metadata["target_pid"] as Number).toLong()
+            val stats = metadata["stats"] as Map<*, *>
+            val count = (stats["event_count"] as Number).toInt()
+            val pageSize = (stats["page_size_bytes"] as Number).toLong()
+            val query =
+                """
+                WITH fixture AS (
+                    SELECT CAST(read_file_offset AS INTEGER) AS offset, read_section, read_section_is_code
+                    FROM page_fault_events WHERE read_file LIKE '%/Startup.dylib' AND read_file_offset != ''
+                )
+                SELECT COUNT(*), COUNT(DISTINCT pid), MIN(pid),
+                       (SELECT MAX(offset) - MIN(offset) > $pageSize FROM fixture
+                        WHERE read_section = '__TEXT,__text' AND read_section_is_code = 'true'),
+                       EXISTS(SELECT 1 FROM fixture WHERE read_section = '__TEXT,__const' AND read_section_is_code = 'false')
+                FROM page_fault_events
+                """.trimIndent()
+            val database = output.resolve("page_faults.sqlite")
+            val summary = shell.runArguments(listOf("sqlite3", "-readonly", database.toString(), query)).stdout.trim()
+            assertEquals("$count|1|$pid|1|1", summary, "Expected target-only events for code and data pages of Startup.dylib")
+        }
+    }
+
+    private fun withFixture(run: (String, Path, Path) -> Unit) {
+        check(System.getProperty("os.name").startsWith("Mac")) { "iOS integration tests require macOS" }
+        shell.runCommand("xcodebuild -version")
+
+        val (deviceId, wasBooted) = findSimulator()
+        val artifactDirectory = IntegrationArtifacts.directory("ios")
+        val workspace =
+            if (artifactDirectory == null) {
+                createTempDirectory("mperf-ios-integration")
+            } else {
+                Files.createTempDirectory(artifactDirectory, "fixture-")
+            }
+        val app = workspace.resolve("MperfFixture.app")
+
+        try {
+            shell.runCommand("xcrun simctl bootstatus ${shellQuote(deviceId)} -b")
+            buildFixtureApp(app)
+            run(deviceId, app, workspace)
         } finally {
-            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
-            shell.runCommand("xcrun simctl uninstall ${shellQuote(deviceId)} ${shellQuote(bundleIdentifier)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl terminate ${shellQuote(deviceId)} ${shellQuote(FIXTURE_BUNDLE_ID)}", ignoreErrors = true)
+            shell.runCommand("xcrun simctl uninstall ${shellQuote(deviceId)} ${shellQuote(FIXTURE_BUNDLE_ID)}", ignoreErrors = true)
             if (!wasBooted) {
                 shell.runCommand("xcrun simctl shutdown ${shellQuote(deviceId)}", ignoreErrors = true)
             }
@@ -108,15 +168,36 @@ class IosProfilerIntegrationTest {
 
     private fun buildFixtureApp(app: Path) {
         app.createDirectories()
-        val source = resourceBytes("ios-fixture/main.m")
-        app.resolve("main.m").writeBytes(source)
         app.resolve("Info.plist").writeBytes(resourceBytes("ios-fixture/Info.plist"))
-        val architecture = shell.runCommand("uname -m")
-        val target = "$architecture-apple-ios17.0-simulator"
-        shell.runCommand(
-            "xcrun --sdk iphonesimulator clang -fobjc-arc -target ${shellQuote(target)} " +
-                "-framework UIKit -framework Foundation ${shellQuote(app.resolve("main.m").toString())} " +
-                "-o ${shellQuote(app.resolve("MperfFixture").toString())}",
+        val target = shell.runCommand("uname -m") + "-apple-ios17.0-simulator"
+        val clang = listOf("xcrun", "--sdk", "iphonesimulator", "clang", "-target", target)
+
+        fun compile(
+            source: String,
+            output: String,
+            vararg args: String,
+        ) {
+            val path = app.resolveSibling(source)
+            path.writeBytes(resourceBytes("ios-fixture/$source"))
+            shell.runArguments(clang + args + listOf(path.toString(), "-o", app.resolve(output).toString()))
+        }
+
+        compile(
+            "startup.c",
+            "Startup.dylib",
+            "-dynamiclib",
+            "-install_name",
+            "@executable_path/Startup.dylib",
+        )
+        compile(
+            "main.m",
+            "MperfFixture",
+            "-fobjc-arc",
+            "-framework",
+            "UIKit",
+            "-framework",
+            "Foundation",
+            app.resolve("Startup.dylib").toString(),
         )
     }
 
@@ -124,35 +205,27 @@ class IosProfilerIntegrationTest {
         requireNotNull(javaClass.classLoader.getResourceAsStream(name)) { "Missing integration resource $name" }
             .use { it.readBytes() }
 
-    private fun findSimulator(): String? {
-        val root =
-            JsonParser
-                .parseString(shell.runCommand("xcrun simctl list devices available --json"))
-                .asJsonObject
-        val devices = root.getAsJsonObject("devices")
-        val allDevices =
-            devices.entrySet().flatMap { (_, values) ->
-                values.asJsonArray.map { it.asJsonObject }
-            }
-        return allDevices
-            .firstOrNull {
-                it.get("isAvailable")?.asBoolean != false &&
-                    it.get("name")?.asString?.startsWith("iPhone") == true &&
-                    it.get("state")?.asString == "Booted"
-            }?.get("udid")
-            ?.asString
-            ?: allDevices
-                .firstOrNull {
-                    it.get("isAvailable")?.asBoolean != false &&
-                        it.get("name")?.asString?.startsWith("iPhone") == true
-                }?.get("udid")
-                ?.asString
+    private fun findSimulator(): Pair<String, Boolean> {
+        val requested = System.getProperty("mperf.integration.ios.device")
+        val json = shell.runCommand("xcrun simctl list devices available --json")
+        val runtimes = JsonParser.parseString(json).asJsonObject.getAsJsonObject("devices")
+        val candidates =
+            runtimes
+                .entrySet()
+                .flatMap { (_, runtime) ->
+                    runtime.asJsonArray.map { it.asJsonObject }
+                }.filter { device ->
+                    if (requested == null) {
+                        device["name"].asString.startsWith("iPhone")
+                    } else {
+                        device["udid"].asString.equals(requested, ignoreCase = true)
+                    }
+                }
+        val device =
+            candidates.firstOrNull { it["state"].asString == "Booted" } ?: candidates.firstOrNull()
+                ?: error("No available simulator for ${requested ?: "iPhone"}")
+        return device["udid"].asString to (device["state"].asString == "Booted")
     }
-
-    private fun isBooted(deviceId: String): Boolean =
-        shell
-            .runCommand("xcrun simctl list devices ${shellQuote(deviceId)} --json")
-            .contains("\"state\" : \"Booted\"")
 
     private fun assertTraceCreated(
         path: Path,
@@ -173,7 +246,7 @@ class IosProfilerIntegrationTest {
         deviceId: String,
         processId: Long,
     ) {
-        val predicate = "subsystem == \"$FIXTURE_LOG_SUBSYSTEM\" AND processID == $processId"
+        val predicate = "subsystem == \"$FIXTURE_BUNDLE_ID\" AND processID == $processId"
         val signposts =
             shell.runCommand(
                 "xcrun simctl spawn ${shellQuote(deviceId)} log show --last 2m --style compact --info --debug " +
@@ -189,6 +262,6 @@ class IosProfilerIntegrationTest {
     }
 
     private companion object {
-        const val FIXTURE_LOG_SUBSYSTEM = "com.bromano.mperf.integration.fixture"
+        const val FIXTURE_BUNDLE_ID = "com.bromano.mperf.integration.fixture"
     }
 }
