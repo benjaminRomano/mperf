@@ -1,13 +1,10 @@
 package com.bromano.mobile.perf.profilers.perfetto
 
 import com.bromano.mobile.perf.profilers.Profiler
-import com.bromano.mobile.perf.profilers.buildBenchmarkInstrumentationCommand
-import com.bromano.mobile.perf.profilers.findNewBenchmarkOutput
-import com.bromano.mobile.perf.profilers.validateBenchmarkInstrumentationOutput
 import com.bromano.mobile.perf.tools.PerfettoTools
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
-import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.core.UsageError
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -17,12 +14,14 @@ class PerfettoProfiler(
     private val adb: Adb,
     private val configPb: Path? = null,
     private val sampleStacks: Boolean = true,
+    private val requireSamples: Boolean = false,
     private val awaitStop: () -> Unit = { readlnOrNull() },
 ) : Profiler {
     override fun execute(
         packageName: String,
         output: Path,
     ) {
+        if (requireSamples && !sampleStacks) throw UsageError("--require-samples needs sampling enabled")
         val sdk = adb.sdkVersion
         val bundled = sdk >= 29
         val binary = if (bundled) "perfetto" else PerfettoTools.TRACEBOX_PATH.also { PerfettoTools.sideload(adb) }
@@ -69,47 +68,6 @@ class PerfettoProfiler(
             if (configPb == null) Files.deleteIfExists(local)
             adb.shellResult("rm -f $config $trace", check = false)
         }
-    }
-
-    override fun executeTest(
-        packageName: String,
-        instrumentationRunner: String,
-        testCase: String,
-        output: Path,
-    ) {
-        Logger.info("Running performance test: $testCase")
-
-        val outputDir = adb.getDirUsableByAppAndShell(instrumentationRunner.substringBefore("/"))
-        val filesBeforeRun = adb.ls(outputDir, ignoreErrors = true).toSet()
-        val instrumentationOutput =
-            adb.shell(
-                buildBenchmarkInstrumentationCommand(
-                    instrumentationRunner = instrumentationRunner,
-                    testCase = testCase,
-                    outputDirectory = outputDir,
-                    arguments =
-                        linkedMapOf(
-                            // Macrobenchmark uses dry-run mode to run one measurement iteration.
-                            "androidx.benchmark.dryRunMode.enable" to "true",
-                            // Emulator traces validate collection, but aren't useful for performance comparisons.
-                            "androidx.benchmark.suppressErrors" to "EMULATOR",
-                        ),
-                ),
-            )
-        validateBenchmarkInstrumentationOutput(instrumentationOutput)
-
-        Logger.info("Test complete. Pulling trace...")
-
-        val trace =
-            findNewBenchmarkOutput(
-                instrumentationOutput = instrumentationOutput,
-                filesBeforeRun = filesBeforeRun,
-                filesAfterRun = adb.ls(outputDir),
-                outputDirectory = outputDir,
-                matches = { it.endsWith(".perfetto-trace") },
-            )
-                ?: throw PrintMessage("No perfetto trace found by instrumentation test in $outputDir", printError = true)
-
-        adb.pull(trace, output.toString())
+        if (requireSamples) verifyTargetSamples(output, packageName)
     }
 }

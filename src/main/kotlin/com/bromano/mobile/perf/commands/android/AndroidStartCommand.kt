@@ -37,15 +37,7 @@ class AndroidStartCommand(
         .enum<ProfileViewer>(ignoreCase = true)
 
     override fun run() {
-        val finalOutputPath =
-            outputPath
-                ?: Paths.get(
-                    "artifacts",
-                    "trace_out",
-                    "${profilerOption.format.name.lowercase()}-${LocalDateTime.now().format(
-                        DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss-SSS"),
-                    )}${defaultStartOutputSuffix(profilerOption.format)}",
-                )
+        val finalOutputPath = outputPath ?: defaultAndroidOutput(profilerOption.format)
         finalOutputPath.parent?.toFile()?.mkdirs()
 
         val finalPackageName =
@@ -66,6 +58,11 @@ class AndroidStartCommand(
             profileViewerOverride,
         )
     }
+}
+
+internal fun defaultAndroidOutput(format: ProfilerFormat): java.nio.file.Path {
+    val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss-SSS"))
+    return Paths.get("artifacts", "trace_out", "${format.name.lowercase()}-$timestamp${defaultStartOutputSuffix(format)}")
 }
 
 private fun defaultStartOutputSuffix(format: ProfilerFormat): String =

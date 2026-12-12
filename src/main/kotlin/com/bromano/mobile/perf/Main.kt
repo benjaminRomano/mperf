@@ -42,7 +42,14 @@ fun main(args: Array<String>) {
         ProfilerExecutorImpl(
             mapOf(
                 ProfilerFormat.PERFETTO to { shell, device, options ->
-                    (options as PerfettoOptions).let { PerfettoProfiler(Adb(device, shell), it.configPb, it.sampleStacks) }
+                    (options as PerfettoOptions).let {
+                        PerfettoProfiler(
+                            Adb(device, shell),
+                            it.configPb,
+                            it.sampleStacks,
+                            it.requireSamples,
+                        )
+                    }
                 },
                 ProfilerFormat.SIMPLEPERF to { shell, device, options ->
                     SimpleperfProfiler(shell, Adb(device, shell), options as SimpleperfOptions)
@@ -85,6 +92,6 @@ fun createRootCommand(
         ),
         AndroidCommand().subcommands(
             AndroidStartCommand(shell, config, profilerExecutor),
-            AndroidCollectCommand(shell, config, profilerExecutor),
+            AndroidCollectCommand(shell, config, profileOpener),
         ),
     )

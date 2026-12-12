@@ -70,19 +70,6 @@ class AndroidStartCommandTest {
                     require(packageName == "com.example.app")
                     require(output.toString().endsWith(".perfetto-trace"))
                 }
-
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) {
-                    TODO("Not yet implemented")
-                }
             }
 
         val cmd = AndroidStartCommand(shell, Config(android = AndroidConfig(packageName = "com.example.app")), executor)
@@ -107,17 +94,6 @@ class AndroidStartCommandTest {
                 ) {
                     if (output.toString() == "profile.json.gz") explicitOutput = output else defaultOutput = output
                 }
-
-                override fun executeTest(
-                    profilerOptionGroup: ProfilerOptionGroup,
-                    shell: Shell,
-                    device: String,
-                    packageName: String,
-                    instrumentationPackageName: String,
-                    testCase: String,
-                    output: Path,
-                    profileViewerOverride: ProfileViewer?,
-                ) = Unit
             }
 
         AndroidStartCommand(shell, Config(android = null), executor)
