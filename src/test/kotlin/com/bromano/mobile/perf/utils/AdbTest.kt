@@ -10,7 +10,6 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AdbTest {
@@ -83,10 +82,7 @@ class AdbTest {
             command = eq("adb -s test-device shell getprop ro.build.version.sdk"),
             ignoreErrors = any(),
         )
-        doReturn("1234").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell pidof test-package"),
-            ignoreErrors = any(),
-        )
+        whenever(shell.runArguments(any(), any(), any())).thenReturn(CommandResult(0, "1234", ""))
         assertTrue(adb.isRunning("test-package"))
     }
 
@@ -96,10 +92,7 @@ class AdbTest {
             command = eq("adb -s test-device shell getprop ro.build.version.sdk"),
             ignoreErrors = any(),
         )
-        doReturn("").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell pidof test-package"),
-            ignoreErrors = any(),
-        )
+        whenever(shell.runArguments(any(), any(), any())).thenReturn(CommandResult(0, "", ""))
         assertFalse(adb.isRunning("test-package"))
     }
 
@@ -127,39 +120,6 @@ class AdbTest {
             ignoreErrors = any(),
         )
         assertFalse(adb.isRunning("test-package"))
-    }
-
-    @Test
-    fun `pidof returns pid when process is running`() {
-        doReturn("1234 5678").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell pidof test-process"),
-            ignoreErrors = any(),
-        )
-        doReturn("").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell which su"),
-            ignoreErrors = any(),
-        )
-
-        assertEquals("1234", adb.pidof("test-process"))
-    }
-
-    @Test
-    fun `pidof returns null when process is not running`() {
-        doReturn("").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell pidof test-process"),
-            ignoreErrors = any(),
-        )
-
-        doReturn("").whenever(shell).runCommand(
-            command = eq("adb -s test-device shell which su"),
-            ignoreErrors = any(),
-        )
-
-        assertNull(adb.pidof("test-process"))
-        verify(shell).runCommand(
-            command = eq("adb -s test-device shell pidof test-process"),
-            ignoreErrors = eq(true),
-        )
     }
 
     @Test
@@ -199,37 +159,10 @@ class AdbTest {
     }
 
     @Test
-    fun `pull executes correct command`() {
-        adb.pull("remote-path", "local-path")
-        verify(shell).runCommand(
-            command = eq("adb -s test-device pull remote-path local-path"),
-            ignoreErrors = any(),
-        )
-    }
-
-    @Test
     fun `push executes correct command`() {
         adb.push("local-path", "remote-path")
         verify(shell).runCommand(
             command = eq("adb -s test-device push local-path remote-path"),
-            ignoreErrors = any(),
-        )
-    }
-
-    @Test
-    fun `delete executes correct command`() {
-        adb.delete("/data/local/tmp/test-path")
-        verify(shell).runCommand(
-            command = eq("adb -s test-device shell rm \"/data/local/tmp/test-path\""),
-            ignoreErrors = any(),
-        )
-    }
-
-    @Test
-    fun `delete with force executes correct command`() {
-        adb.delete("/data/local/tmp/test-path", force = true)
-        verify(shell).runCommand(
-            command = eq("adb -s test-device shell rm -f \"/data/local/tmp/test-path\""),
             ignoreErrors = any(),
         )
     }
@@ -374,50 +307,12 @@ class AdbTest {
     }
 
     @Test
-    fun `resolveLaunchableActivity returns resolved component when present`() {
+    fun `resolveLaunchableActivity accepts full and abbreviated names and rejects missing activity`() {
         val pkg = "com.example.app"
-        val briefOutput = "com.example.app/.MainActivity"
-
-        doReturn(briefOutput)
-            .whenever(shell)
-            .runCommand(
-                command = eq("adb -s test-device shell cmd package resolve-activity --brief $pkg"),
-                ignoreErrors = any(),
-            )
-
-        val resolved = adb.resolveLaunchableActivity(pkg)
-        assertEquals("com.example.app/.MainActivity", resolved)
-    }
-
-    @Test
-    fun `resolveLaunchableActivity returns component as-is`() {
-        val pkg = "com.example.app"
-        val briefOutput = "com.example.app/com.example.app.MainActivity"
-
-        doReturn(briefOutput)
-            .whenever(shell)
-            .runCommand(
-                command = eq("adb -s test-device shell cmd package resolve-activity --brief $pkg"),
-                ignoreErrors = any(),
-            )
-
-        val resolved = adb.resolveLaunchableActivity(pkg)
-        assertEquals("com.example.app/com.example.app.MainActivity", resolved)
-    }
-
-    @Test
-    fun `resolveLaunchableActivity returns null when not found`() {
-        val pkg = "com.example.app"
-        val notFound = "no activity found"
-
-        doReturn(notFound)
-            .whenever(shell)
-            .runCommand(
-                command = eq("adb -s test-device shell cmd package resolve-activity --brief $pkg"),
-                ignoreErrors = any(),
-            )
-
-        val resolved = adb.resolveLaunchableActivity(pkg)
-        assertNull(resolved)
+        val command = adb.command("shell", "cmd package resolve-activity --brief '$pkg'")
+        for (activity in listOf("$pkg/.MainActivity", "$pkg/$pkg.MainActivity", "no activity found")) {
+            whenever(shell.runArguments(eq(command), any(), any())).thenReturn(CommandResult(0, "priority=0\n$activity\r\n", ""))
+            assertEquals(activity.takeIf { it.startsWith(pkg) }, adb.resolveLaunchableActivity(pkg))
+        }
     }
 }

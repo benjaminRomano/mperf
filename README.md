@@ -307,15 +307,21 @@ Use `--no-sampling` for timeline only. Older devices keep timeline capture. A bi
 the entire generated configuration. Press Enter to finalize the recording. `--ui none` saves locally
 without opening a viewer or uploading, including when a trace host is configured.
 
+For automated profiling, add `--require-samples` to `android start` or `android collect`. This downloads
+and caches the pinned Perfetto Trace Processor on first use, then checks for call stacks from the named
+app process before opening or uploading the trace. An empty profile returns a nonzero exit and keeps
+the trace. A cold start can miss stacks if the profiler sees the process before it takes the app name.
+Use a warm benchmark or start the app before ad hoc recording for more reliable CPU samples.
+
 ### One-shot Macrobenchmark with a heap dump
 
 ```bash
 mperf android collect -p com.example.app -i com.example.benchmark/androidx.test.runner.AndroidJUnitRunner \
-  -t com.example.benchmark.StartupBenchmark#coldStart --heap-dump -o startup.perfetto-trace --ui none
+  -t com.example.benchmark.StartupBenchmark#warmStartup --heap-dump --require-samples -o startup.perfetto-trace --ui none
 ```
 
 This saves the sampled trace and a local `startup.hprof` from the first new app process observed during
-the test. Choose a benchmark that launches the target and a device that permits `am dumpheap`.
+the test, which can include an unmeasured warmup. Choose a benchmark that launches the target and a device that permits `am dumpheap`.
 The dump pauses the app and requests garbage collection, so use a separate run for timing comparisons.
 Heap dumps may contain sensitive data. mperf never uploads them and refuses to replace a previous dump.
 If the app never starts or the device denies the dump, the command fails and keeps the completed trace.
@@ -505,7 +511,8 @@ Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM te
 
 ### CI compatibility and failure evidence
 
-Normal PR checks retain the single API 37 emulator and iOS Simulator jobs. A separate **Android compatibility**
+PR checks run Android 17 (API 37) and boot the newest available iPhone Simulator while Gradle prepares.
+CI retries the fixture build once on an HTTP 429 from a dependency repository, before installing either APK. A separate **Android compatibility**
 workflow runs weekly and on manual dispatch: API 29, 33, 35, and 36 with 4 KB kernel pages. Each run checks the device's
 actual API level, `getconf PAGE_SIZE`, and `/proc/self/smaps` kernel page size before installing fixtures;
 a missing image or mismatched page size fails visibly instead of silently reducing coverage. This matrix tests capture

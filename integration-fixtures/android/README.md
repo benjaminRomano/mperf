@@ -31,4 +31,5 @@ The fixture defaults are:
 - Target package: `com.bromano.mperf.fixture`
 - Activity: `com.bromano.mperf.fixture/.FixtureActivity`
 - Runner: `com.bromano.mperf.fixture.benchmark/androidx.test.runner.AndroidJUnitRunner`
-- Test: `com.bromano.mperf.fixture.benchmark.FixtureBenchmark#startup`
+- Cold launch uses `com.bromano.mperf.fixture.benchmark.FixtureBenchmark#startup`.
+- Sampled capture uses `com.bromano.mperf.fixture.benchmark.FixtureBenchmark#warmStartup`.

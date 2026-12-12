@@ -7,12 +7,13 @@ import com.bromano.mobile.perf.androidProfilerOptions
 import com.bromano.mobile.perf.commands.android.AndroidCollectCommand
 import com.bromano.mobile.perf.profilers.method.MethodProfiler
 import com.bromano.mobile.perf.profilers.perfetto.PerfettoProfiler
+import com.bromano.mobile.perf.profilers.perfetto.verifyTargetSamples
 import com.bromano.mobile.perf.profilers.simpleperf.SimpleperfProfiler
-import com.bromano.mobile.perf.tools.NativeTraceProcessor
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.ProfileOpener
 import com.bromano.mobile.perf.utils.ShellExecutor
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.parse
 import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class AndroidProfilerIntegrationTest {
@@ -117,24 +119,6 @@ class AndroidProfilerIntegrationTest {
         }
     }
 
-    private fun assertTargetSamples(path: Path) {
-        val query =
-            """
-            SELECT COUNT(*) FROM perf_sample
-            JOIN thread USING (utid) JOIN process USING (upid)
-            WHERE process.name = '${packageName.replace("'", "''")}' AND callsite_id IS NOT NULL
-            """.trimIndent()
-        val result = shell.runArguments(listOf(NativeTraceProcessor().materialize().toString(), "-Q", query, path.toString()))
-        val count =
-            result.stdout
-                .trim()
-                .lines()
-                .last()
-                .toLong()
-        assertTrue(count > 0, "No sampled stacks for $packageName in $path")
-        println("Target samples with call stacks: $count")
-    }
-
     private fun assertContainsTraceMarkers(path: Path) {
         val traceBytes = Files.readAllBytes(path).toString(Charsets.ISO_8859_1)
         FIXTURE_TRACE_MARKERS.forEach { marker ->
@@ -156,10 +140,20 @@ class AndroidProfilerIntegrationTest {
         format: String,
         vararg options: String,
         destination: Path? = null,
+        sampled: Boolean = false,
     ): Path {
         assumeEnabled()
         val suffix = if (format == "method") ".trace" else ".perfetto-trace"
         val output = destination ?: IntegrationArtifacts.androidTrace("macrobenchmark-$format", suffix)
+        // A cold process can still have zygote's cmdline when Perfetto first filters the PID.
+        // Exercise cold launch separately and require real call stacks on a warm process.
+        val selected =
+            if (sampled && System.getProperty("mperf.integration.testCase") == null) {
+                testCase.substringBefore('#') + "#warmStartup"
+            } else {
+                testCase
+            }
+        val verify = if (sampled && createAdb().sdkVersion >= 33) listOf("--require-samples") else emptyList()
         AndroidCollectCommand(shell, Config(), ProfileOpener(shell)).parse(
             listOf(
                 "-d",
@@ -169,14 +163,14 @@ class AndroidProfilerIntegrationTest {
                 "-p",
                 packageName,
                 "-t",
-                testCase,
+                selected,
                 "-f",
                 format,
                 "-o",
                 output.toString(),
                 "--ui",
                 "none",
-            ) + options,
+            ) + options + verify,
         )
         assertNonEmptyFile(output)
         return output
@@ -185,9 +179,17 @@ class AndroidProfilerIntegrationTest {
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_perfetto() {
-        val output = collect("perfetto")
+        val output = collect("perfetto", sampled = true)
         assertContainsTraceMarkers(output)
-        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
+        val error = assertFailsWith<PrintMessage> { verifyTargetSamples(output, "$packageName.neverLaunched") }
+        assertEquals(1, error.statusCode)
+        assertNonEmptyFile(output)
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.MINUTES)
+    fun collect_perfetto_cold() {
+        assertContainsTraceMarkers(collect("perfetto"))
     }
 
     @Test
@@ -196,17 +198,15 @@ class AndroidProfilerIntegrationTest {
         @TempDir directory: Path,
     ) {
         // Keep heap contents out of CI artifacts, even when an assertion fails.
-        val output = collect("perfetto", "--heap-dump", destination = directory.resolve("capture.perfetto-trace"))
+        val output = collect("perfetto", "--heap-dump", destination = directory.resolve("capture.perfetto-trace"), sampled = true)
         assertNonEmptyFile(directory.resolve("capture.hprof"))
         assertContainsTraceMarkers(output)
-        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
     }
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     fun collect_simpleperf() {
-        val output = collect("simpleperf")
-        if (createAdb().sdkVersion >= 33) assertTargetSamples(output)
+        collect("simpleperf", sampled = true)
     }
 
     @Test
@@ -232,7 +232,13 @@ class AndroidProfilerIntegrationTest {
 
         assertNonEmptyFile(output)
         assertContainsTraceMarkers(output)
-        if (adb.sdkVersion >= 33) assertTargetSamples(output)
+
+        // Reuse the live fixture's worker to avoid the cold-start cmdline race.
+        if (adb.sdkVersion >= 33) {
+            val attached = IntegrationArtifacts.androidTrace("adhoc-perfetto-attach", ".perfetto-trace")
+            PerfettoProfiler(adb, requireSamples = true, awaitStop = { Thread.sleep(1_000) })
+                .execute(packageName, attached)
+        }
     }
 
     @Test

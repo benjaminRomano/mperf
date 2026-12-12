@@ -9,9 +9,9 @@ import com.bromano.mobile.perf.utils.Shell
 import com.bromano.mobile.perf.utils.shellQuote
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
-import kotlin.io.path.createTempFile
 
 /**
  * Collects a simpleperf profile on-device and converts it to a Gecko profile on the host.
@@ -41,83 +41,59 @@ class SimpleperfProfiler(
             simpleperfBinary = SimpleperfTools.DEVICE_PATH
         }
 
-        val onDevicePerfData = "/data/local/tmp/perf.data"
-        adb.delete(onDevicePerfData, ignoreErrors = true)
-
-        // Complex simpleperf args require escaping when running with root
-        val simpleperfCommand =
-            "adb ${adb.deviceOpts} " +
-                adb.getShellEscapedCommand(
-                    "$simpleperfBinary record --app $packageName -o $onDevicePerfData $bufferSize ${options.simpleperfArgs}",
-                    withRoot = true,
-                )
-        Logger.debug("Running simpleperf command: $simpleperfCommand")
-
-        val proc = shell.startProcess(simpleperfCommand)
-        val pid = waitForSimpleperfStart()
-
-        Logger.info("Press any key to end tracing...")
-        awaitStop()
-
-        Logger.info("Waiting for simpleperf to shutdown...")
-
-        adb.shell("kill -2 $pid", withRoot = true)
-
-        proc.destroy()
-        waitForSimpleperfShutdown()
-
-        val perfData = createTempFile("tmp", "data")
-        adb.pull(onDevicePerfData, perfData.toString())
-
-        convertToGecko(options, perfData, output)
-    }
-
-    private fun waitForSimpleperfStart(): String {
-        val deadline = System.currentTimeMillis() + startupTimeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            adb.pidof("simpleperf")?.let { return it }
-            Thread.sleep(100L)
-        }
-        throw IllegalStateException("Couldn't start `simpleperf` within ${startupTimeoutMs}ms. Check adb logs for failures")
-    }
-
-    /**
-     * Wait for simpleperf to exit
-     *
-     * For longer profiler sessions or larger user buffer sizes, simpleperf can take a while to finalize.
-     */
-    private fun waitForSimpleperfShutdown() {
-        val startTime = System.currentTimeMillis()
-        val timeoutTime = System.currentTimeMillis() + shutdownTimeoutMs
-        while (System.currentTimeMillis() < timeoutTime) {
-            if (adb.shell("pidof simpleperf", withRoot = true, ignoreErrors = true).isBlank()) {
-                Logger.debug("simpleperf stopped in ${System.currentTimeMillis() - startTime}ms")
-                return
+        val data = "/data/local/tmp/mperf-${UUID.randomUUID()}.data"
+        val args = "$simpleperfBinary record --app ${shellQuote(packageName)} -o $data $bufferSize ${options.simpleperfArgs}"
+        // exec preserves the shell PID. Checking argv again before signalling avoids stopping
+        // an unrelated profiler, even if the recording exited and its PID was reused.
+        val start = adb.getShellEscapedCommand("echo \$\$ > $data.pid && exec $args", withRoot = true)
+        val process = shell.startProcess("adb ${adb.deviceOpts} $start")
+        try {
+            val pid = waitForStart(process, data)
+            try {
+                Logger.info("Press Enter to end tracing...")
+                awaitStop()
+            } finally {
+                val stop = "if [ -d /proc/$pid ]; then tr '\\000' '\\n' < /proc/$pid/cmdline | grep -Fxq '$data' && kill -INT $pid; fi"
+                adb.runCommand(adb.getShellEscapedCommand(stop, withRoot = true))
+                check(process.waitFor(shutdownTimeoutMs, TimeUnit.MILLISECONDS)) { "Timed out finalizing simpleperf" }
+                check(process.exitValue() == 0) { "simpleperf exited with code ${process.exitValue()}" }
             }
-
-            Thread.sleep(500L)
+            adb.pullCapture(data, output) { raw ->
+                convertToGecko(raw)
+            }
+        } finally {
+            if (process.isAlive) process.destroy()
+            adb.shell("rm -f $data $data.pid", withRoot = true, ignoreErrors = true)
         }
-        throw IllegalStateException("Failed to shutdown simpleperf within timeout")
+    }
+
+    private fun waitForStart(
+        process: Process,
+        data: String,
+    ): Int {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
+        while (process.isAlive && System.nanoTime() < deadline) {
+            val pid = adb.shell("cat $data.pid", withRoot = true, ignoreErrors = true).trim().toIntOrNull()
+            if (pid != null && pid > 1) return pid
+            Thread.sleep(100)
+        }
+        error("simpleperf did not start. Check the adb output for errors.")
     }
 
     /**
      * Convert perf data to Gecko format used by Firefox Profiler.
      */
-    internal fun convertToGecko(
-        simpleperfOptions: SimpleperfOptions,
-        input: Path,
-        output: Path,
-    ) {
+    private fun convertToGecko(input: Path) {
         val geckoConverter = SimpleperfTools(shell).scripts().resolve("gecko_profile_generator.py")
 
-        val symFsOption = simpleperfOptions.symfs?.let { "--symfs ${shellQuote(it.toString())}" } ?: ""
-        val mappingOption = simpleperfOptions.mapping?.let { "--proguard-mapping-file ${shellQuote(it.toString())}" } ?: ""
-        val showArtFrames = if (simpleperfOptions.showArtFrames) "--show-art-frames" else ""
+        val symFsOption = options.symfs?.let { "--symfs ${shellQuote(it.toString())}" } ?: ""
+        val mappingOption = options.mapping?.let { "--proguard-mapping-file ${shellQuote(it.toString())}" } ?: ""
+        val showArtFrames = if (options.showArtFrames) "--show-art-frames" else ""
 
         // Ensure regexes are escaped
         val removeMethodArgs =
-            if (simpleperfOptions.removeMethods.isNotEmpty()) {
-                "--remove-method ${simpleperfOptions.removeMethods.joinToString(" ") { shellQuote(it) }}"
+            if (options.removeMethods.isNotEmpty()) {
+                "--remove-method ${options.removeMethods.joinToString(" ") { shellQuote(it) }}"
             } else {
                 ""
             }
@@ -131,13 +107,10 @@ class SimpleperfProfiler(
         try {
             shell.runCommand(command)
             Files.newInputStream(uncompressedProfile).use { inputStream ->
-                Files.newOutputStream(output).use { outputStream ->
+                Files.newOutputStream(input).use { outputStream ->
                     GZIPOutputStream(outputStream).use(inputStream::copyTo)
                 }
             }
-        } catch (error: Exception) {
-            Files.deleteIfExists(output)
-            throw error
         } finally {
             Files.deleteIfExists(uncompressedProfile)
         }

@@ -4,6 +4,7 @@ import com.bromano.mobile.perf.profilers.Profiler
 import com.bromano.mobile.perf.tools.PerfettoTools
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
+import com.github.ajalt.clikt.core.UsageError
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -13,12 +14,14 @@ class PerfettoProfiler(
     private val adb: Adb,
     private val configPb: Path? = null,
     private val sampleStacks: Boolean = true,
+    private val requireSamples: Boolean = false,
     private val awaitStop: () -> Unit = { readlnOrNull() },
 ) : Profiler {
     override fun execute(
         packageName: String,
         output: Path,
     ) {
+        if (requireSamples && !sampleStacks) throw UsageError("--require-samples needs sampling enabled")
         val sdk = adb.sdkVersion
         val bundled = sdk >= 29
         val binary = if (bundled) "perfetto" else PerfettoTools.TRACEBOX_PATH.also { PerfettoTools.sideload(adb) }
@@ -65,5 +68,6 @@ class PerfettoProfiler(
             if (configPb == null) Files.deleteIfExists(local)
             adb.shellResult("rm -f $config $trace", check = false)
         }
+        if (requireSamples) verifyTargetSamples(output, packageName)
     }
 }
