@@ -1,6 +1,7 @@
 package com.bromano.mobile.perf.profilers
 
 import com.bromano.mobile.perf.ProfilerFormat
+import com.bromano.mobile.perf.profilers.perfetto.CPU_SAMPLE_HZ
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
 import com.bromano.mobile.perf.utils.shellQuote
@@ -42,6 +43,8 @@ internal class BenchmarkInstrumentation(
             buildString {
                 append("am instrument -w -r -e class ${shellQuote(test)} -e additionalTestOutputDir ${shellQuote(directory)}")
                 append(" -e androidx.benchmark.profiling.mode $mode")
+                // AndroidX's 1 kHz default can overrun the kernel perf buffers during startup.
+                if (mode == "StackSampling") append(" -e androidx.benchmark.profiling.sampleFrequency $CPU_SAMPLE_HZ")
                 // Method tracing runs in a separate phase which AndroidX disables during a dry run.
                 if (!method) append(" -e androidx.benchmark.dryRunMode.enable true")
                 append(" -e androidx.benchmark.suppressErrors EMULATOR")

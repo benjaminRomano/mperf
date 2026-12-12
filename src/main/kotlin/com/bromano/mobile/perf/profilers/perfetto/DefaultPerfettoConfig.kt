@@ -18,6 +18,8 @@ import perfetto.protos.sysStatsConfig
 import perfetto.protos.traceConfig
 import perfetto.protos.trackEventConfig
 
+internal const val CPU_SAMPLE_HZ = 100L
+
 val ATRACE_CATEGORIES =
     setOf(
         "adb",
@@ -94,7 +96,7 @@ fun createPerfettoConfig(
                                     timebase =
                                         timebase {
                                             counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK
-                                            frequency = 100
+                                            frequency = CPU_SAMPLE_HZ
                                             timestampClock = PerfettoConfig.PerfEvents.PerfClock.PERF_CLOCK_MONOTONIC
                                         }
                                     callstackSampling =
