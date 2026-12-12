@@ -93,6 +93,11 @@ fun createPerfettoConfig(
                             name = "linux.perf"
                             perfEventConfig =
                                 perfEventConfig {
+                                    // Perfetto checks cmdline when first draining a PID and caches the decision.
+                                    // Batch a little longer so a new app can finish adopting its process name.
+                                    ringBufferReadPeriodMs = 250
+                                    // 25 samples per CPU at 100 Hz can use ~1.6 MiB of stack records.
+                                    ringBufferPages = 512
                                     timebase =
                                         timebase {
                                             counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK
