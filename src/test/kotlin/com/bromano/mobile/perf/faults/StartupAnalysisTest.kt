@@ -1,6 +1,7 @@
 package com.bromano.mobile.perf.faults
 
 import com.bromano.mobile.perf.commands.faults.AnalyzeCommand
+import com.bromano.mobile.perf.commands.faults.readTimings
 import com.github.ajalt.clikt.testing.test
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -64,6 +65,67 @@ internal class StartupAnalysisTest {
         val other = b.copy(settings = emptyMap())
         assertFailsWith<IllegalArgumentException> { analyzeStartup(listOf(a, other)) }
         assertTrue(analyzeStartup(listOf(a, other), allowIncomparable = true).warnings.any { "abi" in it })
+    }
+
+    @Test fun `combine CPU evidence within each recording and count clipped overlapping bytes once`(
+        @TempDir dir: Path,
+    ) {
+        val run = run("a", 1)
+        val ranges =
+            listOf(
+                CodeRange("alpha", 4000, 4550, "Lapp/A;->alpha()V"),
+                CodeRange("second", 4500, 4700, "Lapp/A;->second()V"),
+                CodeRange("overload", 5000, 5100, "Lapp/A;->overload(I)V"),
+                CodeRange("overload", 5100, 5200, "Lapp/A;->overload()V"),
+            )
+        val a =
+            run.copy(
+                pages = listOf(run.pages.single().copy(ranges = ranges)),
+                samples = listOf(CpuSample("app.A.alpha", 2, 4.0), CpuSample("app.A.second", 3, 2.0), CpuSample("app.A.overload", 5, 6.0)),
+            )
+        val b = a.copy(id = "b", samples = listOf(CpuSample("app.A.alpha", 1, 3.0)))
+        val c = a.copy(id = "c", pages = emptyList())
+        val group = analyzeStartup(listOf(a, b, c)).baseline
+        val page = group.pages.single().evidence
+        assertEquals(604L, page.sampledBytes)
+        assertEquals(listOf(1, 2), page.sampled.map { it.launches })
+        assertEquals(listOf(3L, 3L), page.sampled.map { it.samples })
+        exportSuggestions(dir, "android", group)
+        assertEquals(listOf("SLapp/A;->alpha()V", "SLapp/A;->second()V"), Files.readAllLines(dir.resolve("startup-prof.txt")))
+    }
+
+    @Test fun `match Instruments names in the right image and preserve linker names`(
+        @TempDir dir: Path,
+    ) {
+        val original = run("a", 0)
+        val run =
+            original.copy(
+                platform = "ios",
+                pages =
+                    listOf(
+                        original.pages.single().copy(file = "app", ranges = listOf(CodeRange("_main", 20), CodeRange("_other", 50))),
+                    ),
+                samples = listOf(CpuSample("main", 7, 0.5, "app"), CpuSample("other", 2, 2.0, "lib")),
+            )
+        val group = analyzeStartup(listOf(run)).baseline
+        assertEquals(
+            null,
+            group.pages
+                .single()
+                .evidence.sampledBytes,
+        )
+        assertEquals(mapOf("app" to "order-1.txt"), exportSuggestions(dir, "ios", group))
+        assertEquals(listOf("_main"), Files.readAllLines(dir.resolve("order-1.txt")))
+    }
+
+    @Test fun `read clean AndroidX timing runs and reject an ambiguous benchmark report`(
+        @TempDir dir: Path,
+    ) {
+        val benchmark = """{"metrics":{"timeToInitialDisplayMs":{"runs":[50,90]}}}"""
+        val file = Files.writeString(dir.resolve("results.json"), """{"benchmarks":[$benchmark]}""")
+        assertEquals(listOf(50.0, 90.0), readTimings(file))
+        Files.writeString(file, """{"benchmarks":[$benchmark,$benchmark]}""")
+        assertFailsWith<IllegalArgumentException> { readTimings(file) }
     }
 
     @Test fun `compare without devices and preserve existing output`(

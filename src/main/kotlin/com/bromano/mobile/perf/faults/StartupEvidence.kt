@@ -1,0 +1,152 @@
+package com.bromano.mobile.perf.faults
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal data class SymbolEvidence(
+    val name: String,
+    val launches: Int,
+    val samples: Long,
+    val firstMs: Double,
+    val rule: String?,
+)
+
+internal data class PageEvidence(
+    val sampled: List<SymbolEvidence>,
+    val sampledBytes: Long?,
+)
+
+private data class FrameKey(
+    val image: String?,
+    val name: String,
+)
+
+private fun CodeRange.key(
+    platform: String,
+    file: String,
+): FrameKey? {
+    if (platform == "ios") return FrameKey(file, name.removePrefix("_"))
+    if (profile != null) {
+        val owner = profile.substringBefore(";->").removePrefix("L").replace('/', '.')
+        val method = profile.substringAfter(";->").substringBefore('(')
+        return FrameKey(null, "$owner.$method")
+    }
+    val library = name.substringBefore(": ", file).substringAfterLast('/')
+    if (!library.endsWith(".so")) return null
+    return FrameKey(library, name.substringAfter(": "))
+}
+
+private fun coveredBytes(
+    page: StartupPage,
+    size: Long,
+    matches: List<CodeRange>,
+): Long? {
+    if (page.ranges.none { it.end != null } || matches.any { it.end == null }) return null
+    val start = Math.multiplyExact(page.index, size)
+    val end = Math.addExact(start, size)
+    var cursor = start
+    var total = 0L
+    for (range in matches.sortedBy { it.start }) {
+        val next = minOf(end, requireNotNull(range.end))
+        total += (next - maxOf(cursor, range.start)).coerceAtLeast(0)
+        cursor = maxOf(cursor, next)
+    }
+    return total
+}
+
+/** Match within a recording, then aggregate. Never borrow a stack from another launch. */
+internal class StartupEvidence(
+    runs: List<StartupCapture>,
+) {
+    private val platform = runs.first().platform
+    private val size = runs.first().pageSize
+    private val samples =
+        runs.map { run ->
+            run.samples.associateBy { FrameKey(if (platform == "ios") it.file else it.file?.substringAfterLast('/'), it.name) }
+        }
+    private val identities = mutableMapOf<FrameKey, String>()
+    private val ambiguous = mutableSetOf<FrameKey>()
+    private val pages = runs.map { run -> run.pages.associateBy { it.file to it.index } }
+
+    init {
+        for (run in runs) {
+            for (page in run.pages) {
+                for (range in page.ranges) {
+                    val key = range.key(platform, page.file) ?: continue
+                    val identity = range.profile ?: "${page.file}@${range.start}"
+                    val previous = identities.putIfAbsent(key, identity)
+                    if (previous != null && previous != identity) ambiguous.add(key)
+                }
+            }
+        }
+    }
+
+    fun page(key: Pair<String, Long>): PageEvidence {
+        val hits = mutableMapOf<CodeRange, MutableList<CpuSample>>()
+        val matches = mutableSetOf<CodeRange>()
+        var measured: StartupPage? = null
+        for (i in pages.indices) {
+            val page = pages[i][key] ?: continue
+            if (samples[i].isEmpty()) continue
+            measured = page
+            val seen = mutableSetOf<FrameKey>()
+            for (range in page.ranges) {
+                val frame = range.key(platform, page.file) ?: continue
+                if (frame in ambiguous) continue
+                val sample = samples[i][frame] ?: continue
+                matches.add(range)
+                if (seen.add(frame)) hits.getOrPut(range) { mutableListOf() }.add(sample)
+            }
+        }
+        val symbols =
+            hits
+                .map { (range, frames) ->
+                    val rule =
+                        if (platform == "ios") {
+                            range.name
+                        } else {
+                            (range.sourceProfile ?: range.profile)?.takeIf { it.isNotEmpty() }?.let { "S$it" }
+                        }
+                    SymbolEvidence(
+                        range.name,
+                        frames.size,
+                        frames.sumOf { it.count.toLong() },
+                        distribution(frames.map { it.firstMs }).median,
+                        rule,
+                    )
+                }.sortedBy { it.firstMs }
+        return PageEvidence(symbols, measured?.let { coveredBytes(it, size, matches.toList()) })
+    }
+}
+
+private val artRule = Regex("""SL[^\s;*?]+;->[^\s(*?]+\([^\s*?)]*\)[^\s*?]+""")
+
+/** Use constant filenames even when replaying an untrusted capture. */
+internal fun exportSuggestions(
+    directory: Path,
+    platform: String,
+    group: StartupGroup,
+): Map<String, String> {
+    val exports = mutableMapOf<String, String>()
+    val files = group.pages.groupBy { if (platform == "ios") it.file else "Android" }.toSortedMap()
+    for ((image, pages) in files) {
+        val rules =
+            pages
+                .flatMap { it.evidence.sampled }
+                .sortedWith(compareByDescending<SymbolEvidence> { it.launches }.thenBy { it.firstMs })
+                .mapNotNull { it.rule }
+                .distinct()
+                .filter { rule ->
+                    if (platform == "android") {
+                        artRule.matches(rule)
+                    } else {
+                        rule.isNotBlank() && !rule.startsWith("#") && rule.none { it.isISOControl() }
+                    }
+                }
+        if (rules.isEmpty()) continue
+        val name = if (platform == "android") "startup-prof.txt" else "order-${exports.size + 1}.txt"
+        Files.write(directory.resolve(name), rules)
+        exports[image] = name
+    }
+    return exports
+}
