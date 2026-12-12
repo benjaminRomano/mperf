@@ -352,7 +352,7 @@ Recent Xcode releases do not reliably accept a simulator process as an `xctrace`
 `mperf` therefore launches or finds the requested app, records host processes as a compatibility fallback, and emits
 a warning. Converted Firefox Profiler and Perfetto output is filtered to the selected app PID; the raw `.trace` still
 contains other host processes, can be substantially larger, and should be treated as host-wide diagnostic data.
-Physical-device collection remains target-scoped.
+Physical-device collection remains target-scoped. Choose a fresh output path for each recording. The CLI preserves existing traces.
 
 To convert a saved Instruments trace into a Gecko profile for Firefox Profiler:
 

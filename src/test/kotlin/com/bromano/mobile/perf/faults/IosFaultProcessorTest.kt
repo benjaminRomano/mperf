@@ -38,10 +38,10 @@ class IosFaultProcessorTest {
             <row><start-time>$time</start-time><duration>100</duration><vm-op fmt="File Backed Page In">1</vm-op>
             <address>$address</address><size-in-bytes>16384</size-in-bytes>
             <thread fmt="Main"><tid>7</tid><process fmt="$name"><pid>42</pid></process></thread>
-            <process fmt="$name"><pid>42</pid></process><tagged-backtrace><backtrace>
+            <process fmt="$name"><pid>42</pid></process><tagged-backtrace>
             <frame name="widgetInitialize" addr="0x200000220"><binary name="Widget" path="$executable"
             UUID="${IosMachOTest.TEST_UUID}" arch="arm64" load-addr="0x200000000"/></frame>
-            </backtrace></tagged-backtrace></row>
+            </tagged-backtrace></row>
             """.trimIndent()
         Files.writeString(
             output.resolve("virtual-memory.xml"),

@@ -5,8 +5,6 @@ import com.bromano.mobile.perf.utils.Logger
 import com.bromano.mobile.perf.utils.XcodeUtils
 import com.github.ajalt.clikt.core.PrintMessage
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
 
 /**
@@ -28,7 +26,6 @@ class InstrumentsProfiler(
     override val targetProcessId: Long?
         get() = xcodeUtils.lastRecordedProcessId
 
-    @OptIn(ExperimentalPathApi::class)
     override fun execute(
         packageName: String,
         output: Path,
@@ -36,7 +33,7 @@ class InstrumentsProfiler(
         // Ensure output directory exists
         output.parent?.toFile()?.mkdirs()
         if (output.exists()) {
-            output.deleteRecursively()
+            throw PrintMessage("Output already exists: $output. Choose a new trace path.", printError = true, statusCode = 1)
         }
 
         recordWithTransientCrashRetry(packageName, output)

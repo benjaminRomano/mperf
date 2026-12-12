@@ -25,8 +25,6 @@ class XcodeUtils(
     var lastRecordedProcessId: Long? = null
         private set
 
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
-
     /**
      * Get list of available devices (both physical devices and simulators)
      */
@@ -63,46 +61,6 @@ class XcodeUtils(
 
         return devices
     }
-
-    /**
-     * Get bundle identifier for an app by name (searches installed apps)
-     */
-    fun findBundleIdentifier(appName: String): String? =
-        try {
-            if (deviceId?.let { isSimulator(it) } == true) {
-                findBundleIdentifierOnSimulator(appName)
-            } else {
-                findBundleIdentifierOnDevice(appName)
-            }
-        } catch (_: Exception) {
-            null
-        }
-
-    private fun findBundleIdentifierOnSimulator(appName: String): String? {
-        val output = shell.runCommand("xcrun simctl listapps ${shellQuote(requireNotNull(deviceId))}", ignoreErrors = true)
-        // Parse output to find bundle identifier for app name
-        // This is a simplified implementation - real implementation would parse JSON output
-        return output
-            .lines()
-            .find { it.contains(appName, ignoreCase = true) }
-            ?.let {
-                // Extract bundle identifier from output
-                // Format: "com.example.app" = { ... "CFBundleName" = "AppName"; ... }
-                val regex = """"([^"]+)"\s*=\s*\{.*"CFBundleName"\s*=\s*"$appName"""".toRegex(RegexOption.IGNORE_CASE)
-                regex.find(output)?.groupValues?.get(1)
-            }
-    }
-
-    private fun findBundleIdentifierOnDevice(appName: String): String? {
-        // For physical devices, this would require more complex logic
-        // potentially using devicectl or other tools
-        throw NotImplementedError("Bundle identifier lookup on physical devices not yet implemented")
-    }
-
-    /**
-     * Check if a device ID represents a simulator
-     */
-    fun isSimulator(deviceId: String): Boolean = isSimulatorIdentifier(deviceId)
 
     /**
      * Check whether a device identifier belongs to an available simulator. CoreDevice identifiers for physical
@@ -217,18 +175,15 @@ class XcodeUtils(
         outputPath: String,
         timeLimit: String? = null,
     ) {
+        lastRecordedProcessId = null
         var simulatorProcessId = simulatorProcessId(bundleIdentifier)
         if (simulatorProcessId == null && boundDeviceIsSimulator) {
             // xctrace launch can stall indefinitely for a simulator bundle identifier. simctl is the supported,
             // deterministic app launcher; once it returns a PID, xctrace can attach reliably.
             simulatorProcessId = launchApp(bundleIdentifier)
-            if (simulatorProcessId != null) {
-                // CoreSimulator reports its guest PID before Instruments' host-side process catalog is updated.
-                awaitSimulatorProcessRegistration()
-            }
+            requireNotNull(simulatorProcessId) { "simctl did not return a PID for $bundleIdentifier" }
+            awaitSimulatorProcessRegistration()
         }
-        val attachToRunningApp = simulatorProcessId != null
-        val attachTarget = simulatorProcessId?.toString() ?: bundleIdentifier
         lastRecordedProcessId = simulatorProcessId
         val cmd =
             "exec " +
@@ -264,12 +219,7 @@ class XcodeUtils(
                                 "and unified-log instruments do not include Simulator guest events.",
                         )
                     } else {
-                        add(if (attachToRunningApp) "--attach" else "--launch")
-                        if (last() == "--launch") {
-                            // xctrace requires the launched command to be last and separated from its own arguments.
-                            add("--")
-                        }
-                        add(attachTarget)
+                        addAll(listOf("--launch", "--", bundleIdentifier))
                     }
                 }.joinToString(" ") { shellQuote(it) }
 

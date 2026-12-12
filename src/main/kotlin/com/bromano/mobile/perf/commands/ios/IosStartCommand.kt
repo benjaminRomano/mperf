@@ -42,7 +42,7 @@ class IosStartCommand(
                     "artifacts",
                     "trace_out",
                     "${profilerOption.format.name.lowercase()}-${LocalDateTime.now().format(
-                        DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm"),
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss-SSS"),
                     )}.trace",
                 )
         finalOutputPath.parent?.toFile()?.mkdirs()
@@ -55,14 +55,11 @@ class IosStartCommand(
                     statusCode = 1,
                 )
 
-        // Query available devices without binding to a specific UDID yet
-        val availableDevices = XcodeUtils(null, shell).getAvailableDevices()
-
         val finalDevice =
             device
                 ?: config.ios?.deviceId
                 ?: shell
-                    .selectChoice(availableDevices, "Select a device/simulator:")
+                    .selectChoice(XcodeUtils(null, shell).getAvailableDevices(), "Select a device/simulator:")
                     ?.let { selection ->
                         // Extract UDID from selection format: "Device: Name (UDID)" or "Simulator: Name (UDID) [State]"
                         val regex = """\(([A-F0-9-]{36,40})\)""".toRegex(setOf(RegexOption.IGNORE_CASE))
