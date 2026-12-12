@@ -1,6 +1,7 @@
 package com.bromano.mobile.perf.faults
 
 import com.bromano.mobile.perf.commands.faults.IosFaultRequest
+import com.bromano.mobile.perf.gecko.InstrumentsParser
 import com.bromano.mobile.perf.utils.Processes
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,7 +99,7 @@ internal class IosFaultCollector(
         }
         val timeLimit = request.timeLimit ?: kotlin.math.ceil(request.settleSeconds + 5).toInt()
         val trace = staging.resolve("faults.trace")
-        val recording = startRecording(target, trace, timeLimit, staging)
+        val recording = startRecording(target, trace, timeLimit, staging, request.cpuSamples)
         var targetPid: Long? = null
         var launchNs: Long? = null
         try {
@@ -147,6 +148,15 @@ internal class IosFaultCollector(
         val capturedLaunchNs = requireNotNull(launchNs) { "Target launch timestamp is missing" }
         writeResidency(staging, residency)
         export(trace, staging)
+        if (request.cpuSamples) {
+            val profile =
+                InstrumentsParser.exportXCTraceXml(
+                    trace,
+                    "--xpath",
+                    "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"time-profile\"]",
+                )
+            Files.writeString(staging.resolve("time-profile.xml"), profile)
+        }
 
         val metadata =
             mutableMapOf<String, Any?>(
@@ -166,6 +176,7 @@ internal class IosFaultCollector(
                 "target_runtime" to target.runtime,
                 "trace_scope" to if (target.simulator) "macOS host all-processes" else "physical device all-processes",
                 "instrument" to "Virtual Memory Trace",
+                "cpu_sampling" to request.cpuSamples,
                 "recording_time_limit_seconds" to timeLimit,
                 "settle_seconds" to request.settleSeconds,
                 "cache" to cache,
@@ -686,6 +697,7 @@ internal class IosFaultCollector(
         trace: Path,
         timeLimit: Int,
         output: Path,
+        cpuSamples: Boolean,
     ): Recording {
         val instruments = Processes.run(xctraceCommand("list", "instruments")).stdout.lines()
         require(instruments.any { it.trim() == "Virtual Memory Trace" }) {
@@ -713,6 +725,7 @@ internal class IosFaultCollector(
                 "--notify-tracing-started=$notification",
                 "--no-prompt",
             ).toMutableList()
+        if (cpuSamples) command += listOf("--instrument", "Time Profiler")
         if (!target.simulator) command += listOf("--device", target.identifier)
         val stdout = output.resolve("xctrace.stdout.log")
         val stderr = output.resolve("xctrace.stderr.log")

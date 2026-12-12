@@ -155,6 +155,11 @@ internal class IosFaultProcessor {
         Json.write(output.resolve("page_fault_stats.json"), stats)
         metadata["app_bundle_root"] = bundleRoot
         metadata["image_uuids"] = images.imageUuids
+        if (metadata["cpu_sampling"] == true) {
+            val samples = iosCpuSamples(output, targetPid, first, analysisWindowMs, bundleRoot, images)
+            metadata["cpu_samples"] = samples
+            if (samples.isEmpty()) System.err.println("No matched app frames in the startup CPU profile")
+        }
         metadata["stats"] = stats
         metadata["processing_engine"] = "kotlin"
         metadata["processing_status"] = "complete"

@@ -103,6 +103,7 @@ class IosProfilerIntegrationTest {
                     app.toString(),
                     "--dsym",
                     dsym.toString(),
+                    "--cpu-samples",
                     "--cache-policy",
                     "none",
                     "--settle-seconds",
@@ -118,6 +119,8 @@ class IosProfilerIntegrationTest {
             val metadata = Json.readMap(output.resolve("capture_metadata.json"))
             assertEquals(FIXTURE_BUNDLE_ID, metadata["bundle_id"])
             assertEquals("complete", metadata["processing_status"])
+            val samples = metadata["cpu_samples"] as List<*>
+            assertTrue(samples.any { (it as Map<*, *>)["file"] == "MperfFixture" })
             assertEquals(true, (metadata["capture_lifecycle"] as Map<*, *>)["readiness_preceded_launch"])
             assertTrue(Files.size(output.resolve("report.html")) > 0)
 
