@@ -99,6 +99,7 @@
 | --settle-seconds | float | Analyzed startup window in seconds |
 | --time-limit | int | Maximum recording duration in seconds |
 | --app-argument | text | Argument passed to the target app |
+| --cpu-samples |  | Record Time Profiler with VM events for the same launch |
 | --overwrite |  | Replace an owned mperf faults capture directory |
 | --skip-collect |  | Reprocess an existing capture |
 | --no-open, --open |  | Open the generated HTML report |

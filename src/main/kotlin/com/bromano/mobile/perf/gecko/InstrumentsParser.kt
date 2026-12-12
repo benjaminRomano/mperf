@@ -90,6 +90,7 @@ data class Library(
 data class SymbolEntry(
     val address: ULong,
     val name: String,
+    val image: Library? = null,
 ) {
     override fun toString(): String = name
 }
@@ -156,8 +157,9 @@ object InstrumentsParser {
                     for (entry in trace.childNodes.asSequence()) {
                         if (entry.nodeName != "frame") continue
                         val frame = resolve(entry)
-                        frames += SymbolEntry(frame.address("addr") ?: ULong.MAX_VALUE, frame.attr("name") ?: "<unknown>")
-                        frame.field("binary")?.library(pid)?.let(libraries::add)
+                        val image = frame.field("binary")?.library(pid)
+                        frames += SymbolEntry(frame.address("addr") ?: ULong.MAX_VALUE, frame.attr("name") ?: "<unknown>", image)
+                        image?.let(libraries::add)
                     }
                 }
                 val description =

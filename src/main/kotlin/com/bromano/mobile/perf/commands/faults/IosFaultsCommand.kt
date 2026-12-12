@@ -81,6 +81,7 @@ class IosFaultsCommand(
         .validate { require(it > 0) { "must be positive" } }
     private val appArguments by option("--app-argument", help = "Argument passed to the target app")
         .multiple()
+    private val cpuSamples by option("--cpu-samples", help = "Record Time Profiler with VM events for the same launch").flag()
     private val overwrite by option("--overwrite", help = "Replace an owned mperf faults capture directory")
         .flag(default = false)
     private val skipCollect by option("--skip-collect", help = "Reprocess an existing capture")
@@ -139,6 +140,7 @@ class IosFaultsCommand(
                     settleSeconds = settleSeconds,
                     timeLimit = timeLimit,
                     appArguments = appArguments,
+                    cpuSamples = cpuSamples,
                     overwrite = overwrite,
                     skipCollect = skipCollect,
                 ),

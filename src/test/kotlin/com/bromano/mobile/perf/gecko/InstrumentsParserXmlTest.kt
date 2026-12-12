@@ -33,7 +33,8 @@ class InstrumentsParserXmlTest {
             )
         val result = InstrumentsParser.parseTraceData(document, 42)
         assertEquals(listOf(2.0, 3.0, 4.0), result.samples.map { it.sampleTime })
-        assertTrue(result.samples.all { it.thread.pid == 42 && it.backtrace.single() == SymbolEntry(0x105u, "work") })
+        val expected = SymbolEntry(0x105u, "work", Library("/Fixture", "abc", 0x100u, "arm64", 42))
+        assertTrue(result.samples.all { it.thread.pid == 42 && it.backtrace.single() == expected })
         assertEquals(42, result.loadedImageList.single().pid)
     }
 

@@ -27,6 +27,7 @@ data class IosFaultRequest(
     val overwrite: Boolean,
     val skipCollect: Boolean,
     val dsyms: List<Path> = emptyList(),
+    val cpuSamples: Boolean = false,
 )
 
 fun interface IosFaultWorkflow {
