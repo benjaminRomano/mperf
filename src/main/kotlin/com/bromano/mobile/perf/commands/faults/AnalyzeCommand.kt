@@ -58,14 +58,28 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
             echo("Check rules against build inputs. Minified builds need their original R8 mapping.", err = true)
         }
         exports.forEach { (image, file) -> echo("$image suggestions in $file") }
-        Json.write(dir.resolve("analysis.json"), result.copy(exports = exports))
+        val analysis = result.copy(exports = exports)
+        Json.write(dir.resolve("analysis.json"), analysis)
+        val summary = dir.resolve("index.html")
+        val template = requireNotNull(javaClass.getResource("/startup.html")).readText()
+        val data = Json.mapper.writeValueAsString(analysis).replace("<", "\\u003c")
+        val local = captures.singleOrNull()?.absoluteNormalized() == dir.parent && compare.isEmpty()
+        val links =
+            if (local) {
+                (1..result.baseline.ids.size)
+                    .map { "../run-${it.toString().padStart(2, '0')}/report.html" }
+                    .filter { Files.isRegularFile(dir.resolve(it)) }
+            } else {
+                emptyList()
+            }
+        Files.writeString(summary, template.replace("__LINKS__", Json.mapper.writeValueAsString(links)).replace("__DATA__", data))
         echo("${result.target} · ${result.baseline.ids.size} baseline and ${result.candidate?.ids?.size ?: 0} candidate launches")
         for ((key, value) in result.baseline.metrics) {
             val change = result.medianChanges[key]?.let { ", change %+.3f".format(Locale.ROOT, it) }.orEmpty()
             echo("$key median %.3f$change".format(Locale.ROOT, value.median))
         }
         result.warnings.forEach { echo("Warning: $it", err = true) }
-        echo("Startup analysis: $dir")
+        echo("Startup analysis: $summary")
     }
 }
 
