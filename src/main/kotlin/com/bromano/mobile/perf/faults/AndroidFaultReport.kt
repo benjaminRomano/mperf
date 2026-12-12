@@ -159,6 +159,7 @@ internal class AndroidFaultReport(
             }
         }
         SharedFaultReport(engineRoot).write(runs, output, (first["provenance"] as Map<*, *>)["package"].toString() + " · startup faults")
+        startupCapture(capture, first).save(capture)
     }
 
     internal fun reportRun(
@@ -243,6 +244,7 @@ internal class AndroidFaultReport(
                         if (section.isNotBlank()) put("section", section)
                         if (code.isNotEmpty()) put("code", code)
                         if (pageCode.isNotEmpty()) put("pageCode", pageCode)
+                        if (sources[file]?.get("app") == true) detail["page_ranges"]?.let { put("pageRanges", it) }
                         if (detail["is_code"] == true || code.isNotEmpty()) put("isCode", true)
                         detail["attribution"]?.let { put("attribution", it) }
                         put(

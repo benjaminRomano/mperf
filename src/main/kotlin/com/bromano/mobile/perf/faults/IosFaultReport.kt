@@ -15,6 +15,7 @@ internal class IosFaultReport(
         val metadata = run.getValue("provenance") as Map<*, *>
         val title = metadata["app_binary_name"] ?: metadata["bundle_id"] ?: "iOS"
         SharedFaultReport(engineRoot).write(listOf(run), output, "$title · startup faults")
+        startupCapture(capture, run).save(capture)
     }
 
     internal fun reportRun(capture: Path): Map<String, Any?> {
