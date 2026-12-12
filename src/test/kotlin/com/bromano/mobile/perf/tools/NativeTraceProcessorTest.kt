@@ -36,11 +36,16 @@ class NativeTraceProcessorTest {
                 downloads++
                 bytes
             }
+        assertEquals(null, installer.cached())
+        assertEquals(0, downloads)
         val path = installer.materialize()
+        assertEquals(path, installer.cached())
         assertTrue(Files.isExecutable(path))
         assertEquals(path, installer.materialize())
         assertEquals(1, downloads)
         Files.writeString(path, "corrupt")
+        assertEquals(null, installer.cached())
+        assertEquals(1, downloads)
         assertEquals(path, installer.materialize())
         assertEquals(2, downloads)
         assertEquals(artifact.checksum, sha256(path))

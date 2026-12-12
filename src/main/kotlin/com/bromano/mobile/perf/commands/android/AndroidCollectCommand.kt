@@ -66,7 +66,9 @@ class AndroidCollectCommand(
         val traceFormat = if (format == ProfilerFormat.METHOD) format else ProfilerFormat.PERFETTO
         val destination = output ?: defaultAndroidOutput(traceFormat)
         BenchmarkInstrumentation(adb).collect(component, selected, format, sampleStacks, destination, target.takeIf { heapDump })
-        if (requireSamples) verifyTargetSamples(destination, target)
+        if (traceFormat == ProfilerFormat.PERFETTO) {
+            verifyTargetSamples(destination, target, requireSamples, sampleStacks && adb.sdkVersion >= 33)
+        }
         opener.openProfile(target, destination, traceFormat, viewer)
     }
 }
