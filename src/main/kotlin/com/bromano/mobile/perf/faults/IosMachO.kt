@@ -4,10 +4,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.NavigableMap
+import java.util.TreeMap
 import java.util.UUID
 
 /** Attribution requires the recorded UUID and load address, never just a matching file name. */
 internal object IosMachO {
+    const val SYSTEM_PAGE_SYMBOL_LIMIT = 32
+
     data class Section(
         val name: String,
         val address: Long,
@@ -16,10 +20,20 @@ internal object IosMachO {
         val code: Boolean,
     )
 
+    data class Segment(
+        val name: String,
+        val address: Long,
+        val size: Long,
+        val offset: Long,
+        val fileSize: Long,
+    )
+
     data class Image(
         val uuid: String,
         val base: Long,
         val sections: List<Section>,
+        val segments: List<Segment>,
+        val code: NavigableMap<Long, out List<String>>,
     )
 
     data class Binary(
@@ -70,7 +84,7 @@ internal object IosMachO {
             start = offset.toInt()
             end = (offset + size).toInt()
         }
-        val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val b = ByteBuffer.wrap(data).limit(end).order(ByteOrder.LITTLE_ENDIAN)
         require(b.getInt(start) == 0xfeedfacf.toInt() && b.getInt(start + 4) == cpu)
         val count = b.getInt(start + 16)
         val commandSize = b.getInt(start + 20)
@@ -80,6 +94,8 @@ internal object IosMachO {
         var uuid: String? = null
         var base: Long? = null
         val sections = mutableListOf<Section>()
+        val segments = mutableListOf<Segment>()
+        var symtab: Int? = null
 
         fun name(offset: Int): String =
             data
@@ -88,11 +104,6 @@ internal object IosMachO {
                 .toByteArray()
                 .toString(Charsets.UTF_8)
 
-        fun fits(
-            offset: Long,
-            size: Long,
-            limit: Long,
-        ): Boolean = offset >= 0 && size >= 0 && offset <= limit && size <= limit - offset
         repeat(count) {
             require(cursor <= commandEnd - 8)
             val command = b.getInt(cursor)
@@ -101,6 +112,10 @@ internal object IosMachO {
             if (command == 0x1b) {
                 require(size == 24 && uuid == null)
                 uuid = UUID(big.getLong(cursor + 8), big.getLong(cursor + 16)).toString().uppercase()
+            }
+            if (command == 0x2) { // LC_SYMTAB
+                require(size == 24 && symtab == null)
+                symtab = cursor
             }
             if (command == 0x19) {
                 require(size >= 72)
@@ -111,6 +126,7 @@ internal object IosMachO {
                 val fileSize = b.getLong(cursor + 48)
                 val sectionCount = b.getInt(cursor + 64)
                 require(fits(address, vmSize, Long.MAX_VALUE) && fileSize <= vmSize && fits(offset, fileSize, (end - start).toLong()))
+                if (fileSize > 0) segments += Segment(segment, address, vmSize, start + offset, fileSize)
                 if (offset == 0L && fileSize > 0) {
                     require(base == null)
                     base = address
@@ -126,7 +142,10 @@ internal object IosMachO {
                     val flags = b.getInt(s + 64)
                     val zeroFill = flags and 0xff in setOf(1, 0xc, 0x12)
                     require(sectionSegment == segment && sectionAddress >= address && fits(sectionAddress - address, sectionSize, vmSize))
-                    require(zeroFill || (sectionOffset >= offset && fits(sectionOffset - offset, sectionSize, fileSize)))
+                    require(
+                        zeroFill ||
+                            (sectionOffset - offset == sectionAddress - address && fits(sectionOffset - offset, sectionSize, fileSize)),
+                    )
                     sections +=
                         Section(
                             "$segment,$sectionName",
@@ -140,69 +159,152 @@ internal object IosMachO {
             cursor += size
         }
         require(cursor == commandEnd)
-        return Image(uuid ?: return null, base ?: return null, sections)
+        val code = symtab?.let { codeSymbols(b, start, it, sections) } ?: TreeMap()
+        return Image(uuid ?: return null, base ?: return null, sections, segments, code)
     }
 
-    class Resolver {
-        private val cache = mutableMapOf<Triple<String, String, String>, Image?>()
-        val boundaries = linkedMapOf<String, List<Map<String, Any?>>>()
+    private fun fits(
+        offset: Long,
+        size: Long,
+        limit: Long,
+    ): Boolean = offset >= 0 && size >= 0 && offset <= limit && size <= limit - offset
 
-        fun resolve(
-            address: ULong,
-            binaries: List<Binary>,
-        ): Map<String, Any?> {
-            if (address > Long.MAX_VALUE.toULong()) return emptyMap()
-            val matches = mutableListOf<Map<String, Any?>>()
-            val seen = mutableSetOf<Pair<Triple<String, String, String>, Long>>()
-            binaries.forEach { binary ->
-                if (binary.path.isBlank() || binary.uuid.isBlank() || binary.loadAddress.isBlank()) return@forEach
-                val key = Triple(binary.path, binary.uuid.uppercase(), binary.arch)
-                if (!cache.containsKey(key)) {
-                    cache[key] =
-                        try {
-                            val path = Path.of(binary.path)
-                            if (Files.isRegularFile(path) && Files.size(path) <= 512L * 1024 * 1024) {
-                                parse(Files.readAllBytes(path), binary.arch)?.takeIf { it.uuid == key.second }
-                            } else {
-                                null
-                            }
-                        } catch (_: Exception) {
-                            null
+    private fun codeSymbols(
+        b: ByteBuffer,
+        start: Int,
+        table: Int,
+        sections: List<Section>,
+    ): NavigableMap<Long, out List<String>> {
+        val data = b.array()
+        val code = TreeMap<Long, MutableList<String>>()
+        val symbolOffset = b.getInt(table + 8)
+        val symbolCount = b.getInt(table + 12)
+        val strings = b.getInt(table + 16)
+        val stringBytes = b.getInt(table + 20)
+        val limit = (b.limit() - start).toLong()
+        require(fits(symbolOffset.toLong(), symbolCount * 16L, limit))
+        require(fits(strings.toLong(), stringBytes.toLong(), limit))
+        // nlist_64 provides starts, not sizes. Never extend the nearest symbol into anonymous code.
+        repeat(symbolCount) { index ->
+            val entry = start + symbolOffset + index * 16
+            val type = b.get(entry + 4).toInt()
+            if (type and 0xee != 0x0e) return@repeat // N_SECT, excluding debug records
+            val section = sections.getOrNull((b.get(entry + 5).toInt() and 0xff) - 1) ?: return@repeat
+            if (!section.code || section.offset == null) return@repeat
+            val address = b.getLong(entry + 8)
+            if (address < section.address || address - section.address >= section.size) return@repeat
+            val str = b.getInt(entry)
+            if (str !in 1 until stringBytes) return@repeat
+            val from = start + strings + str
+            var until = from
+            while (until < start + strings + stringBytes && data[until] != 0.toByte()) until++
+            if (until == from || until == start + strings + stringBytes) return@repeat
+            val offset = section.offset + (address - section.address)
+            code.getOrPut(offset) { mutableListOf() }.add(String(data, from, until - from, Charsets.UTF_8))
+        }
+        return code
+    }
+
+    /** Index each verified process image once. A loader can fault a page before its first app frame. */
+    class Resolver(
+        binaries: Iterable<Binary>,
+        private val pageSize: Long,
+        private val bundleRoot: String = "",
+        private val localApp: Path? = null,
+    ) {
+        private data class Mapping(
+            val file: String,
+            val image: Image,
+            val segment: Segment,
+            val start: Long,
+        )
+
+        val boundaries = linkedMapOf<String, List<Map<String, Any?>>>()
+        private val mappings =
+            buildList {
+                binaries.distinctBy { Triple(it.path, it.uuid, it.loadAddress) }.forEach { binary ->
+                    if (binary.path.isBlank() || binary.uuid.isBlank()) return@forEach
+                    val load =
+                        binary.loadAddress.let { if (it.startsWith("0x")) it.drop(2).toLongOrNull(16) else it.toLongOrNull() }
+                            ?: return@forEach
+                    if (load < 0) return@forEach
+                    val image = loadImage(binary) ?: return@forEach
+                    val slide = load - image.base
+                    for (segment in image.segments) {
+                        val mapped = segment.address + slide
+                        if (mapped >= 0 && mapped <= Long.MAX_VALUE - segment.size) {
+                            add(Mapping(binary.path, image, segment, mapped))
                         }
-                }
-                val image = cache[key] ?: return@forEach
-                val load =
-                    binary.loadAddress.removePrefix("0x").toLongOrNull(if (binary.loadAddress.startsWith("0x")) 16 else 10)
-                        ?: return@forEach
-                if (load < 0) return@forEach
-                val slide = load - image.base
-                if (!seen.add(key to slide)) return@forEach
-                boundaries[binary.path] =
-                    image.sections.filter { it.offset != null }.map {
-                        mapOf("offset" to it.offset, "name" to it.name)
                     }
-                image.sections.forEach sectionLoop@{ section ->
-                    // Reject arithmetic overflow in malformed load addresses instead of wrapping into a section.
-                    val mappedStart =
-                        try {
-                            Math.addExact(section.address, slide)
-                        } catch (_: ArithmeticException) {
-                            return@sectionLoop
+                    boundaries[binary.path] =
+                        image.sections.filter { it.offset != null }.map {
+                            mapOf("offset" to it.offset, "name" to it.name)
                         }
-                    if (mappedStart < 0 || address.toLong() < mappedStart) return@sectionLoop
-                    val relative = address.toLong() - mappedStart
-                    if (relative >= 0 && relative < section.size) {
-                        matches +=
-                            mapOf(
-                                "read_file" to binary.path,
-                                "read_section" to section.name,
-                                "read_file_offset" to section.offset?.plus(relative),
-                                "read_section_is_code" to section.code,
-                            )
-                    }
                 }
             }
-            return matches.singleOrNull().orEmpty()
+
+        private fun loadImage(binary: Binary): Image? {
+            // Physical-device paths and old Simulator install paths may not exist on this host.
+            val path =
+                try {
+                    if (localApp != null && bundleRoot.isNotBlank() && binary.path.startsWith("$bundleRoot/")) {
+                        val candidate = localApp.resolve(binary.path.removePrefix("$bundleRoot/")).normalize()
+                        if (!candidate.startsWith(localApp)) return null
+                        candidate
+                    } else {
+                        Path.of(binary.path)
+                    }
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+            return try {
+                if (!Files.isRegularFile(path) || Files.size(path) > 512L * 1024 * 1024) return null
+                parse(Files.readAllBytes(path), binary.arch)?.takeIf { it.uuid.equals(binary.uuid, ignoreCase = true) }
+            } catch (_: java.io.IOException) {
+                null
+            }
+        }
+
+        fun resolve(address: ULong): Map<String, Any?> {
+            val vm = address.toLong()
+            if (vm < 0) return emptyMap()
+            val (file, image, segment, start) =
+                mappings.singleOrNull { vm >= it.start && vm - it.start < it.segment.size }
+                    ?: return emptyMap()
+            val delta = vm - start
+            val unslid = segment.address + delta
+            val section = image.sections.singleOrNull { unslid >= it.address && unslid - it.address < it.size }
+            val offset = (segment.offset + delta).takeIf { delta < segment.fileSize && (section == null || section.offset != null) }
+            val page = offset?.let { it - it % pageSize }
+            val code = if (offset != null && vm % pageSize != 0L) image.code[offset].orEmpty() else emptyList()
+            val names =
+                if (page == null) {
+                    emptyList()
+                } else {
+                    image.code
+                        .subMap(page, page + pageSize)
+                        .values
+                        .flatten()
+                        .distinct()
+                }
+            val hasCode =
+                page != null &&
+                    image.sections.any {
+                        it.code && it.offset != null && it.offset < page + pageSize && it.offset + it.size > page
+                    }
+            val appOwned = bundleRoot.isNotBlank() && file.startsWith("$bundleRoot/")
+            val pageNames = if (appOwned) names else names.take(SYSTEM_PAGE_SYMBOL_LIMIT)
+            return mapOf(
+                "read_file" to file,
+                "read_file_offset" to offset,
+                "read_segment" to segment.name,
+                "read_section" to section?.name.orEmpty(),
+                "read_section_is_code" to (section?.code == true),
+                "read_page_has_code" to hasCode,
+                "read_code_json" to Json.mapper.writeValueAsString(code),
+                "read_page_code_json" to Json.mapper.writeValueAsString(pageNames),
+                "read_page_code_count" to names.size,
+            )
         }
     }
 }

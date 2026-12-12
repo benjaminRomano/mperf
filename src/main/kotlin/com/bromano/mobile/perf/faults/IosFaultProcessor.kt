@@ -59,10 +59,11 @@ internal class IosFaultProcessor {
 
     private val minorOperations = setOf("Page Cache Hit", "Zero Fill", "Copy On Write", "Decompress Memory")
     private val majorOperations = setOf("File Backed Page In")
-    private val genericEntryPoints = setOf("_start", "start", "main", "NSExtensionMain", "UIApplicationMain")
-    private val genericPrefixes = listOf("__llvm_profile_", "<deduplicated", "<redacted", "<unknown")
 
-    fun process(output: Path) {
+    fun process(
+        output: Path,
+        localApp: Path? = null,
+    ) {
         val metadataPath = output.resolve("capture_metadata.json")
         require(Files.isRegularFile(metadataPath)) { "Missing iOS capture metadata: $metadataPath" }
         val metadata = Json.readMap(metadataPath)
@@ -88,13 +89,28 @@ internal class IosFaultProcessor {
         if (bundleRoot.isBlank()) {
             bundleRoot = inferBundleRoot(events, appBinaryName)
         }
-        val images = IosMachO.Resolver()
+        val pageSize =
+            events
+                .map { it.sizeBytes }
+                .filter { it == 4096L || it == 16384L }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                ?: error("No supported VM page size was recorded for PID $targetPid")
+        val binaries =
+            events
+                .asSequence()
+                .flatMap { it.tagged.frames }
+                .map { it.binary }
+                .toSet()
+        val images = IosMachO.Resolver(binaries, pageSize, bundleRoot, localApp)
         val rows =
             events.mapIndexed { index, event ->
                 eventRow(index + 1, event, first, appBinaryName, bundleRoot, images)
             }
         val majorRows = rows.filter { it["fault_class"] == "Major" }
-        val summaries = summarize(rows)
+        val summaries = summarize(majorRows, pageSize)
         Csv.write(output.resolve("page_fault_events.csv"), eventFields, rows)
         Csv.write(output.resolve("major_page_fault_events.csv"), eventFields, majorRows)
         Csv.write(output.resolve("major_page_fault_code_summary.csv"), summaryFields, summaries)
@@ -103,13 +119,6 @@ internal class IosFaultProcessor {
 
         val classCounts = rows.groupingBy { it["fault_class"].toString() }.eachCount().toSortedMap()
         val operationCounts = rows.groupingBy { it["operation"].toString() }.eachCount().toSortedMap()
-        val pageSize =
-            rows
-                .mapNotNull { (it["size_bytes"] as? Number)?.toLong()?.takeIf { size -> size > 0 } }
-                .groupingBy { it }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key
         val stats =
             mapOf(
                 "schema_version" to 1,
@@ -318,7 +327,7 @@ internal class IosFaultProcessor {
         val symbolicated = frames.firstOrNull { it.name.isNotBlank() && !it.name.startsWith("0x") }
         val appFrame = frames.firstOrNull { appOwned(it.binary, event.processName, appBinaryName, bundleRoot) }
         val faultingName = faulting?.name?.ifBlank { faulting.address } ?: event.tagged.label
-        val read = images.resolve(event.address, frames.map { it.binary })
+        val read = images.resolve(event.address)
         return read +
             mapOf(
                 "read_file_is_bundle_owned" to pathWithin(read["read_file"]?.toString().orEmpty(), bundleRoot),
@@ -365,63 +374,24 @@ internal class IosFaultProcessor {
             )
     }
 
-    private fun summarize(rows: List<Map<String, Any?>>): List<Map<String, Any?>> {
-        val eligible =
-            rows.filter {
-                val frame = it["faulting_frame"].toString()
-                it["fault_class"] == "Major" &&
-                    it["faulting_binary_is_bundle_owned"] == true &&
-                    it["read_file_is_bundle_owned"] == true &&
-                    it["read_section_is_code"] == true &&
-                    frame.isNotBlank() &&
-                    !frame.startsWith("0x") &&
-                    frame !in genericEntryPoints &&
-                    genericPrefixes.none(frame::startsWith)
-            }
-        return eligible
-            .groupBy {
-                listOf(
-                    it["faulting_frame"],
-                    it["faulting_instruction"],
-                    it["faulting_binary"],
-                    it["faulting_binary_path"],
-                    it["faulting_source_path"],
-                    it["faulting_source_line"],
-                    it["first_symbolicated_frame"],
-                    it["first_symbolicated_binary"],
-                    it["first_app_frame"],
-                    it["first_app_binary"],
-                    it["first_app_source_path"],
-                    it["first_app_source_line"],
-                )
-            }.map { (key, events) ->
+    private fun summarize(
+        majorRows: List<Map<String, Any?>>,
+        pageSize: Long,
+    ): List<Map<String, Any?>> =
+        majorRows
+            .filter { it["read_file_is_bundle_owned"] == true && it["read_page_has_code"] == true }
+            .groupBy { it["read_file"] to (it["read_file_offset"] as Long) / pageSize }
+            .map { (key, events) ->
                 mapOf(
+                    "read_file" to key.first,
+                    "page_offset" to key.second * pageSize,
+                    "read_page_code_json" to events.first()["read_page_code_json"],
                     "major_fault_count" to events.size,
-                    "unique_addresses" to events.map { it["address"] }.distinct().size,
-                    "first_fault_ms" to events.minOf { (it["time_since_first_fault_ms"] as Number).toDouble() },
-                    "last_fault_ms" to events.maxOf { (it["time_since_first_fault_ms"] as Number).toDouble() },
-                    "total_fault_duration_ms" to events.sumOf { (it["duration_ns"] as Number).toLong() } / 1_000_000.0,
-                    "faulting_frame" to key[0],
-                    "faulting_instruction" to key[1],
-                    "faulting_binary" to key[2],
-                    "faulting_binary_path" to key[3],
-                    "faulting_source_path" to key[4],
-                    "faulting_source_line" to key[5],
-                    "first_symbolicated_frame" to key[6],
-                    "first_symbolicated_binary" to key[7],
-                    "first_app_frame" to key[8],
-                    "first_app_binary" to key[9],
-                    "first_app_source_path" to key[10],
-                    "first_app_source_line" to key[11],
-                    "example_address_hex" to events.first()["address_hex"],
-                    "example_stack" to events.first()["stack"],
+                    "first_fault_ms" to events.first()["time_since_first_fault_ms"],
+                    "last_fault_ms" to events.last()["time_since_first_fault_ms"],
+                    "total_fault_duration_ms" to events.sumOf { it["duration_ns"] as Long } / 1_000_000.0,
                 )
-            }.sortedWith(
-                compareByDescending<Map<String, Any?>> { (it["major_fault_count"] as Number).toInt() }
-                    .thenBy { (it["first_fault_ms"] as Number).toDouble() }
-                    .thenBy { it["faulting_frame"].toString() },
-            )
-    }
+            }
 
     private fun writeSqlite(output: Path) {
         val sqlite = Processes.run(listOf("sh", "-c", "command -v sqlite3"), check = false).stdout.trim()
@@ -494,7 +464,12 @@ internal class IosFaultProcessor {
             listOf(
                 "event_index",
                 "read_file",
+                "read_segment",
                 "read_section",
+                "read_page_has_code",
+                "read_code_json",
+                "read_page_code_json",
+                "read_page_code_count",
                 "read_file_offset",
                 "read_section_is_code",
                 "read_file_is_bundle_owned",
@@ -529,25 +504,13 @@ internal class IosFaultProcessor {
             )
         val summaryFields =
             listOf(
+                "read_file",
+                "page_offset",
+                "read_page_code_json",
                 "major_fault_count",
-                "unique_addresses",
                 "first_fault_ms",
                 "last_fault_ms",
                 "total_fault_duration_ms",
-                "faulting_frame",
-                "faulting_instruction",
-                "faulting_binary",
-                "faulting_binary_path",
-                "faulting_source_path",
-                "faulting_source_line",
-                "first_symbolicated_frame",
-                "first_symbolicated_binary",
-                "first_app_frame",
-                "first_app_binary",
-                "first_app_source_path",
-                "first_app_source_line",
-                "example_address_hex",
-                "example_stack",
             )
     }
 }
