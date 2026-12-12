@@ -14,18 +14,31 @@ internal fun verifyTargetSamples(
     // A perf_sample row can be a counter-only event, including a rejected sample.
     val query =
         """
-        SELECT count(callsite_id) FROM perf_sample
+        SELECT count(callsite_id),
+               (SELECT coalesce(sum(value), 0) FROM stats WHERE name = 'perf_cpu_lost_records')
+        FROM perf_sample
         JOIN thread USING (utid) JOIN process USING (upid)
         WHERE process.name = '${packageName.replace("'", "''")}'
         """.trimIndent()
     val processor = NativeTraceProcessor().materialize()
     val result = Processes.run(listOf(processor.toString(), "-Q", query, path.toAbsolutePath().toString()), timeout = Duration.ofMinutes(2))
-    val stacks =
-        result.stdout
+    reportTargetSamples(path, packageName, result.stdout)
+}
+
+internal fun reportTargetSamples(
+    path: Path,
+    packageName: String,
+    csv: String,
+) {
+    val (stacks, lost) =
+        csv
             .trim()
             .substringAfterLast('\n')
-            .trim()
-            .toLong()
+            .split(',')
+            .map(String::toLong)
+    if (lost > 0) {
+        Logger.warning("Perfetto lost $lost CPU profiling records device-wide. Loss per process is unknown.")
+    }
     if (stacks == 0L) {
         throw PrintMessage(
             "No sampled stacks for $packageName. Check that the app is profileable and try a warm process. Kept $path",
