@@ -86,6 +86,8 @@ class AndroidFaultsCommand(
     ).flag(default = false)
     private val compare by option("--compare", help = "Second capture directory")
         .path(mustExist = true, canBeFile = false)
+    private val mapping by option("--mapping", help = "R8 or ProGuard mapping for app DEX and ODEX method names")
+        .path(mustExist = true, canBeDir = false)
     private val label by option("--label", help = "Primary capture label").default("Capture")
     private val compareLabel by option("--compare-label", help = "Comparison capture label").default("Comparison")
     private val allowIncomparable by option(
@@ -121,6 +123,7 @@ class AndroidFaultsCommand(
                     overwrite = overwrite,
                     comparison = compare?.absoluteNormalized(),
                     label = label,
+                    mapping = mapping?.absoluteNormalized(),
                     comparisonLabel = compareLabel,
                     allowIncomparable = allowIncomparable,
                     dwarfStacks = dwarfStacks,

@@ -29,9 +29,10 @@ class AndroidFaultsCommandTest {
                 workflow,
             )
 
+        val mapping = temporaryDirectory.resolve("mapping.txt").also { it.toFile().createNewFile() }
         val result =
             command.test(
-                "--device emulator-5554 --out $output --reboot-before-collect " +
+                "--mapping $mapping --device emulator-5554 --out $output --reboot-before-collect " +
                     "--max-resident-pages 0 --settle-ms 900 --native-stacks --dwarf-stacks " +
                     "--dwarf-kernel-pages 8192 --dwarf-user-buffer-mb 512 --reclaim-mapped-apks --overwrite --no-open",
             )
@@ -40,6 +41,7 @@ class AndroidFaultsCommandTest {
         val request = workflow.requests.single()
         assertEquals("com.example.app", request.packageName)
         assertEquals("emulator-5554", request.device)
+        assertEquals(mapping, request.mapping)
         assertTrue(request.rebootBeforeCollect)
         assertEquals(0, request.maxResidentPages)
         assertEquals(900, request.settleMs)

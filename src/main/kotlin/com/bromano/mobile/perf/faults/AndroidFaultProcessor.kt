@@ -51,7 +51,10 @@ internal class AndroidFaultProcessor {
         val duration: Long get() = end - start
     }
 
-    fun process(output: Path) {
+    fun process(
+        output: Path,
+        mapping: Path? = null,
+    ) {
         val metadataPath = output.resolve("capture_metadata.json")
         require(Files.isRegularFile(metadataPath)) { "Missing capture_metadata.json in $output" }
         val metadata = Json.readMap(metadataPath)
@@ -146,7 +149,8 @@ internal class AndroidFaultProcessor {
             )
         writeFileSizes(output, inodes.sizes, sectionEntries)
         val fileBacked = allFaults.filter { it["mapping_kind"] == "file" }
-        val binaryWarnings = AndroidBinary.enrich(output, artifacts, sectionEntries, allFaults, pageSize)
+        val r8 = mapping?.let { R8Mapping(it, metadata["package"].toString()) }
+        val binaryWarnings = AndroidBinary.enrich(output, artifacts, sectionEntries, allFaults, pageSize, r8)
         metadata["warnings"] = (metadata["warnings"] as? List<*>).orEmpty() +
             binaryWarnings +
             AndroidBinary.symbolize(output, artifacts, metadata["llvm_symbolizer"]?.toString()?.let(Path::of))

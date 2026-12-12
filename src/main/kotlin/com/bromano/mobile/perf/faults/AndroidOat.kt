@@ -174,6 +174,7 @@ internal object AndroidOat {
         output: Path,
         artifacts: Map<String, Path>,
         warnings: MutableList<String>,
+        mapping: R8Mapping? = null,
     ): Map<String, List<Method>> {
         val manifest = output.resolve("oatdump.json")
         if (!Files.isRegularFile(manifest)) return emptyMap()
@@ -203,7 +204,7 @@ internal object AndroidOat {
                     Files.newBufferedReader(dump).use {
                         parse(it.lineSequence(), apk, ZipLayout.dexIdentities(apkFile), AndroidBinary.elf(Files.readAllBytes(odex)))
                     }
-                result[remote] = withProfiles(apkFile, methods, warnings)
+                result[remote] = withProfiles(apkFile, methods, warnings, mapping, apk)
             } catch (error: Exception) {
                 warnings += "OAT method attribution ignored for $remote: ${error.message}"
             }
@@ -216,18 +217,25 @@ internal object AndroidOat {
         apk: Path,
         methods: List<Method>,
         warnings: MutableList<String>,
+        mapping: R8Mapping? = null,
+        remote: String = "",
     ): List<Method> {
+        val mappings = mutableMapOf<String, R8Mapping?>()
         val profiles = mutableMapOf<String, Map<Int, String>>()
         ZipFile(apk.toFile()).use { zip ->
             for ((dex, group) in methods.groupBy { it.dex }) {
                 val entry = zip.getEntry(dex) ?: continue
                 if (entry.size !in 1..256 * 1024 * 1024L) continue
                 val bytes = zip.getInputStream(entry).use { it.readNBytes(entry.size.toInt()) }
+                mappings[dex] = mapping?.forDex(remote, bytes, warnings)
                 profiles[dex] = AndroidBinary.dexProfiles(bytes, group.mapTo(mutableSetOf()) { it.index })
                 if (profiles.getValue(dex).isEmpty()) warnings += "Could not verify ART method descriptors in $dex"
             }
         }
-        return methods.map { it.copy(profile = profiles[it.dex]?.get(it.index)) }
+        return methods.map { method ->
+            val profile = profiles[method.dex]?.get(method.index) ?: return@map method
+            method.copy(profile = profile, name = mappings[method.dex]?.method(profile) ?: method.name)
+        }
     }
 
     fun at(
