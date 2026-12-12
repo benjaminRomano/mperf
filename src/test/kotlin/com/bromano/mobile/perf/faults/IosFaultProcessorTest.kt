@@ -169,7 +169,9 @@ class IosFaultProcessorTest {
                 <tagged-backtrace>
                   <frame name="later"><binary name="Startup.dylib" path="$remote"
                      UUID="${IosMachOTest.TEST_UUID}" arch="arm64" load-addr="0x200000000"/></frame>
-                  <frame name="main"><binary name="App" path="/device/App.app/App"/></frame>
+                  <frame name="alias"><binary name="Startup.dylib" path="/device/App.app/./Frameworks/Startup.dylib"
+                     UUID="${IosMachOTest.TEST_UUID}" arch="arm64" load-addr="0x200000000"/></frame>
+                  <frame name="main"><binary name="App" path="/device/App.app/./App"/></frame>
                 </tagged-backtrace>
               </row>
             </node></trace-query-result>

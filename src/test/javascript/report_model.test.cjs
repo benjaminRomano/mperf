@@ -236,3 +236,17 @@ test("iOS uses only file page-ins and hits, with no code inference from a stack"
   assert.equal(file.code.length, 0);
   assert.deepEqual(analyze([]).files, []);
 });
+
+test("code pages can be unnamed or carry only a subset of symbol starts", () => {
+  const [file] = analyze([
+    touch("a", 3, 0, { pageHasCode: true, section: "__TEXT" }),
+    touch("a", 4, 1, { section: "__TEXT,__const" }),
+    touch("a", 9, 2, { pageCode: ["_lookup"], pageCodeCount: 55 }),
+  ]).files;
+  const [{ from, to }] = file.pairs;
+  assert.equal(from.index, 3);
+  assert.equal(from.exact.size, 0);
+  assert.equal(to.nameCount, 55);
+  assert.equal(to.exact.size, 0);
+  assert.deepEqual([...to.neighbors], ["_lookup"]);
+});

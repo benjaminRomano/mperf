@@ -39,6 +39,7 @@ let run,
   selected = null,
   activeTab = "pages",
   range = null;
+let layoutMode = true;
 let plotType = "scatter";
 try {
   const canvas = document.createElement("canvas");
@@ -152,6 +153,7 @@ function drawHealth() {
     .join("");
 }
 function drawIo() {
+  if (layoutMode) return;
   const io = run.io || {};
   $("ioSummary").textContent =
     "Event availability · " + (io.status || "not collected");
@@ -175,8 +177,29 @@ function drawIo() {
   };
   Plotly.react("ioPlot", FaultContext.traces(run, plotType), l, config);
 }
+function showMode(layout) {
+  layoutMode = layout;
+  document.body.classList.toggle("layout-mode", layout);
+  $("layoutPanel").hidden = !layout;
+  document.body.scrollTop = 0;
+  $("showLayout").setAttribute("aria-pressed", String(layout));
+  $("showEvents").setAttribute("aria-pressed", String(!layout));
+  if (!layout) update();
+}
+$("showLayout").addEventListener("click", () => showMode(true));
+$("showEvents").addEventListener("click", () => showMode(false));
+function inspectPage(event) {
+  resetFilters();
+  $("kind").value = "all";
+  $("source").value = event.source;
+  $("view").value = "offset";
+  activeTab = "pages";
+  showMode(false);
+  selectFault(event);
+}
 function changeRun() {
   run = REPORT.runs[Number($("run").value)];
+  $("mode").hidden = Boolean(run.healthOnly || run.stacksOnly);
   $("includeNonFile").checked = false;
   $("includeNonFileLabel").hidden = !run.fileBackedOnly;
   document.body.classList.toggle("health-only", Boolean(run.healthOnly));
@@ -192,7 +215,7 @@ function changeRun() {
     sourceEvents = [];
     $("summary").textContent = run.subtitle;
     $("cacheStatus").textContent = run.cache;
-    setTab("health");
+    showMode(false);
     return;
   }
   run.events.forEach((e, i) => (e.order = i + 1));
@@ -219,22 +242,7 @@ function changeRun() {
     Boolean(run.stacksOnly) || $("section").options.length === 1;
   $("tab-pages").hidden = Boolean(run.stacksOnly);
   $("siteSourceTitle").textContent = sourceNoun();
-  const majors = run.events.filter((e) => e.major),
-    mapped = majors.filter((e) => e.offset !== null);
-  $("summary").textContent =
-    run.subtitle +
-    " · " +
-    fmt(majors.length) +
-    " major · " +
-    fmt(run.events.length - majors.length) +
-    " minor" +
-    (run.stacksOnly
-      ? " · no read-address attribution"
-      : " · " +
-        fmt(mapped.length) +
-        "/" +
-        fmt(majors.length) +
-        " major read files identified");
+  $("summary").textContent = run.subtitle;
   $("cacheStatus").textContent = run.cache;
   $("sourceTitle").textContent = run.stacksOnly
     ? "Faulting binaries"
@@ -244,8 +252,8 @@ function changeRun() {
     .join("");
   $("provenance").textContent = JSON.stringify(run.provenance, null, 2);
   if (run.stacksOnly && activeTab === "pages") activeTab = "stacks";
-  update();
-  setTab(activeTab);
+  if (!run.stacksOnly) renderLayout(run, inspectPage);
+  showMode(layoutMode && !run.stacksOnly);
 }
 function update() {
   if (run.healthOnly) {
@@ -375,7 +383,7 @@ function drawSources() {
       .join("") || '<tr><td colspan="3">No matching sources</td></tr>';
 }
 function drawAccess() {
-  if (run.stacksOnly || activeTab !== "pages") return;
+  if (layoutMode || run.stacksOnly || activeTab !== "pages") return;
   syncFileViews();
   const mode = $("view").value,
     order = $("axis").value === "order",
@@ -596,6 +604,7 @@ function drawAccess() {
   });
 }
 function drawStacks() {
+  if (layoutMode) return;
   if (activeTab !== "stacks" && activeTab !== "flame") return;
   const flame = activeTab === "flame",
     captured = events.filter((e) => e.stack.length).length;
@@ -688,6 +697,8 @@ function selectFault(e) {
           .join("") +
         "</ol>"
       : "<p>No stack was captured for this fault.</p>");
+  $("detail").scrollTop = 0;
+  $("detailDock").scrollIntoView({ block: "nearest" });
   drawStacks();
 }
 function drawSites() {
@@ -822,7 +833,7 @@ $("view").addEventListener("change", () => {
   drawAccess();
 });
 $("axis").addEventListener("change", drawAccess);
-$("reset").addEventListener("click", () => {
+function resetFilters() {
   $("includeNonFile").checked = false;
   $("kind").value = "major";
   $("source").value = "";
@@ -830,6 +841,9 @@ $("reset").addEventListener("click", () => {
   $("section").value = "";
   $("search").value = "";
   range = null;
+}
+$("reset").addEventListener("click", () => {
+  resetFilters();
   update();
 });
 $("useRange").addEventListener("click", () => {

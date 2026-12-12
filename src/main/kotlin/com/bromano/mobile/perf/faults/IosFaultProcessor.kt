@@ -74,7 +74,7 @@ internal class IosFaultProcessor {
         require(Files.size(vmPath) >= 100) { "The trace exported no Virtual Memory rows" }
         val targetPid = (metadata["target_pid"] as Number).toLong()
         val appBinaryName = metadata["app_binary_name"].toString()
-        val explicitBundleRoot = metadata["app_bundle_root"]?.toString().orEmpty()
+        val explicitBundleRoot = normalizePosix(metadata["app_bundle_root"]?.toString().orEmpty())
         val analysisWindowMs = (metadata["settle_seconds"] as Number).toDouble() * 1_000.0
         val parsed =
             parse(vmPath, targetPid).filter { event ->
@@ -85,10 +85,6 @@ internal class IosFaultProcessor {
         val sorted = parsed.sortedWith(compareBy<Event> { it.timestamp }.thenBy { it.sourceIndex })
         val first = sorted.first().timestamp
         val events = sorted.filter { it.timestamp - first <= analysisWindowMs * 1_000_000.0 }
-        var bundleRoot = normalizePosix(explicitBundleRoot)
-        if (bundleRoot.isBlank()) {
-            bundleRoot = inferBundleRoot(events, appBinaryName)
-        }
         val pageSize =
             events
                 .map { it.sizeBytes }
@@ -104,6 +100,7 @@ internal class IosFaultProcessor {
                 .flatMap { it.tagged.frames }
                 .map { it.binary }
                 .toSet()
+        val bundleRoot = explicitBundleRoot.ifBlank { inferBundleRoot(binaries, appBinaryName) }
         val images = IosMachO.Resolver(binaries, pageSize, bundleRoot, localApp)
         val rows =
             events.mapIndexed { index, event ->
@@ -213,7 +210,7 @@ internal class IosFaultProcessor {
             "binary" ->
                 IosMachO.Binary(
                     name = node.attributes["name"].orEmpty(),
-                    path = node.attributes["path"].orEmpty(),
+                    path = normalizePosix(node.attributes["path"].orEmpty()),
                     uuid = node.attributes["UUID"].orEmpty(),
                     arch = node.attributes["arch"].orEmpty(),
                     loadAddress = node.attributes["load-addr"].orEmpty(),
@@ -285,34 +282,16 @@ internal class IosFaultProcessor {
     }
 
     private fun inferBundleRoot(
-        events: List<Event>,
+        binaries: Set<IosMachO.Binary>,
         appBinaryName: String,
-    ): String {
-        val candidates =
-            events
-                .asSequence()
-                .flatMap { it.tagged.frames.asSequence() }
-                .map { it.binary }
-                .filter { it.name == appBinaryName && it.path.isNotBlank() }
-                .mapNotNull { binary ->
-                    val normalized = normalizePosix(binary.path)
-                    val marker = "/$appBinaryName.app/"
-                    val markerIndex = normalized.lastIndexOf(marker)
-                    when {
-                        markerIndex >= 0 && normalized == normalized.substring(0, markerIndex + marker.length - 1) + "/$appBinaryName" ->
-                            normalized.substring(0, markerIndex + marker.length - 1)
-
-                        normalized.substringAfterLast('/') == appBinaryName -> {
-                            val parent = normalized.substringBeforeLast('/')
-                            parent.takeIf { it.substringAfterLast('/').endsWith(".app") }
-                        }
-
-                        else -> null
-                    }
-                }.distinct()
-                .toList()
-        return candidates.singleOrNull().orEmpty()
-    }
+    ): String =
+        binaries
+            .filter { it.name == appBinaryName && it.path.endsWith("/$appBinaryName") }
+            .map { it.path.substringBeforeLast('/') }
+            .filter { it.endsWith(".app") }
+            .distinct()
+            .singleOrNull()
+            .orEmpty()
 
     private fun eventRow(
         eventIndex: Int,
@@ -421,19 +400,13 @@ internal class IosFaultProcessor {
             pathWithin(binary.path, bundleRoot)
         } else {
             binary.name in setOf(processName, appBinaryName) &&
-                (binary.path.isBlank() || normalizePosix(binary.path).substringAfterLast('/') == appBinaryName)
+                (binary.path.isBlank() || binary.path.substringAfterLast('/') == appBinaryName)
         }
 
     private fun pathWithin(
         path: String,
         root: String,
-    ): Boolean {
-        val normalizedPath = normalizePosix(path)
-        val normalizedRoot = normalizePosix(root)
-        return normalizedPath.isNotBlank() &&
-            normalizedRoot.isNotBlank() &&
-            (normalizedPath == normalizedRoot || normalizedPath.startsWith("$normalizedRoot/"))
-    }
+    ): Boolean = root.isNotBlank() && path.startsWith("$root/")
 
     private fun normalizePosix(value: String): String =
         value

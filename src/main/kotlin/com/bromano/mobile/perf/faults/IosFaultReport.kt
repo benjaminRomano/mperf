@@ -92,7 +92,6 @@ internal class IosFaultReport(
                                     },
                                 "section" to row["read_section"].orEmpty(),
                                 "Segment" to row["read_segment"].orEmpty(),
-                                "Mapping" to attribution,
                                 "Named symbols on page" to pageCodeCount,
                                 "VM operation" to row["operation"],
                                 "Faulting instruction" to row["faulting_instruction"],

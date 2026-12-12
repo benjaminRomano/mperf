@@ -140,6 +140,9 @@ globalThis.FaultModel = (() => {
       if (event.attribution) page.evidence.add(event.attribution);
       for (const name of event.code || []) page.exact.add(name);
       for (const name of event.pageCode || []) page.neighbors.add(name);
+      if (event.pageHasCode) page.hasCode = true;
+      if (event.pageCodeCount > event.pageCode?.length)
+        page.nameCount = event.pageCodeCount;
       if (event.isCode || event.code?.length) page.instruction ??= event;
     }
     // Cache insertion may be readahead or another process. Keep it independent of fault counts.
@@ -169,7 +172,9 @@ globalThis.FaultModel = (() => {
       file.ranges = mergeRanges(
         file.pages.map(({ index }) => ({ start: index, end: index + 1 })),
       );
-      file.code = file.pages.filter((p) => p.instruction || p.neighbors.size);
+      file.code = file.pages.filter(
+        (p) => p.instruction || p.neighbors.size || p.hasCode,
+      );
       // Compare successive first touches across separated groups of code pages.
       // Within a contiguous run, visiting pages out of order is not evidence of poor packing.
       let previous = -2,

@@ -11,9 +11,15 @@ import java.time.Duration
 internal object AndroidDwarf {
     private const val REMOTE = "/data/local/tmp/android-fault-visualizer/dwarf.data"
 
+    fun buffers(
+        pageSize: Int,
+        kernelPages: Int?,
+        userMb: Int,
+    ): Buffers = Buffers(kernelPages ?: (64 * 1024 * 1024 / pageSize), userMb)
+
     data class Buffers(
-        val kernelPages: Int = 4096,
-        val userMb: Int = 256,
+        val kernelPages: Int,
+        val userMb: Int,
     ) {
         init {
             require(kernelPages in 64..16384 && kernelPages and (kernelPages - 1) == 0) { "Invalid DWARF kernel buffer pages" }
@@ -71,7 +77,7 @@ internal object AndroidDwarf {
 
     fun start(
         adb: AndroidFaultCollector.Device,
-        buffers: Buffers = Buffers(),
+        buffers: Buffers,
     ): Running {
         require(adb.pid("simpleperf") == null) { "Another Simpleperf is already recording" }
         val recorder = AndroidRecorder.start(adb, buffers.command())
@@ -186,7 +192,9 @@ internal object AndroidDwarf {
             buildList {
                 if (status != 0) add("Check simpleperf.log for recorder exit $status, memory limits, and permission errors.")
                 if (summary == null) add("Recorder summary missing; inspect simpleperf.log. Stack integrity is unknown.")
-                if (kernel != null && kernel > 0) add("Increase --dwarf-kernel-pages; kernel ring records were lost.")
+                if (kernel != null && kernel > 0) {
+                    add("Kernel ring loss. Increase --dwarf-kernel-pages if below 16384 or reduce background load.")
+                }
                 if ((user ?: 0) > 0 ||
                     (truncated ?: 0) > 0
                 ) {

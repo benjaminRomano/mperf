@@ -10,3 +10,5 @@ runs:
     - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
       with:
         validate-wrappers: true
+        # Restoring another job's transforms broke cache saves after the wrapper upgrade.
+        gradle-home-cache-strict-match: true

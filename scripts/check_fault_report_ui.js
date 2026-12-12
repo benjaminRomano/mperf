@@ -4,6 +4,7 @@ async (page) => {
     if (!value) throw Error(message);
   };
   await page.locator("#run").selectOption("0");
+  await page.locator("#showEvents").click();
   await page.locator("#reset").click();
   await page.locator("#tab-pages").click();
   for (const mode of ["offset", "delta-file"])
@@ -122,10 +123,10 @@ async (page) => {
   const beforeDetail = await page.locator("#detail").textContent();
   await page.locator("#stackScroll").focus();
   await page.keyboard.press("Equal");
-  const zoomed = await page
-    .locator("#stacks")
-    .evaluate((el) => +el.dataset.viewportSpan);
-  require(zoomed < 1 || capture.majors <= 1, "Zoom did not enlarge stacks");
+  if (capture.majors > 1)
+    await page.waitForFunction(
+      () => Number(document.getElementById("stacks").dataset.viewportSpan) < 1,
+    );
   await page.keyboard.press("d");
   require((await page.locator("#detail").textContent()) ===
     beforeDetail, "Panning changed the selected fault");

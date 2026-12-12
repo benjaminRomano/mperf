@@ -5,6 +5,8 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +30,11 @@ class FixtureBenchmark {
             startupMode = mode,
             iterations = 1,
             setupBlock = { pressHome() },
-            measureBlock = { startActivityAndWait() },
+            measureBlock = {
+                startActivityAndWait()
+                check(device.wait(Until.hasObject(By.desc("mperf fixture ready")), 10_000)) {
+                    "Fixture did not finish its fully drawn frame"
+                }
+            },
         )
 }

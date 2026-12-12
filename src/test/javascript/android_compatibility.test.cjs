@@ -114,13 +114,18 @@ test("invalid explicit selectors are rejected and Gradle failures are preserved"
   assert.match(result.stdout, /fixture-test-output/);
 });
 
-test("fault capture is included only in the explicit compatibility suite", () => {
+test("fault and profiler checks can run separately or together", () => {
   const standard = runFixture(["fixture-device", "35", "4096"]);
   assert.equal(standard.status, 0);
   assert.doesNotMatch(standard.calls, /AndroidFaultCaptureIntegrationTest/);
-  const compatibility = runFixture(["fixture-device", "35", "4096", "emulator", "faults"]);
+  const faults = runFixture(["fixture-device", "35", "4096", "emulator", "faults"]);
+  assert.equal(faults.status, 0);
+  assert.match(faults.calls, /AndroidFaultCaptureIntegrationTest/);
+  assert.doesNotMatch(faults.calls, /AndroidProfilerIntegrationTest/);
+  const compatibility = runFixture(["fixture-device", "35", "4096", "emulator", "compatibility"]);
   assert.equal(compatibility.status, 0);
   assert.match(compatibility.calls, /AndroidFaultCaptureIntegrationTest/);
+  assert.match(compatibility.calls, /AndroidProfilerIntegrationTest/);
 });
 
 test("16K userspace simulation cannot pass as real kernel page-size coverage", () => {
@@ -156,18 +161,21 @@ test("CI retries only dependency rate limits and installs once", t => {
   fs.copyFileSync(path.resolve("integration-fixtures/android/install.sh"), script);
   const stub = (name, body) => fs.writeFileSync(path.join(root, name),
     "#!/usr/bin/env bash\n" + body + "\n", { mode: 0o755 });
-  stub("sleep", 'echo delay >> "$CALLS"');
   stub("adb", 'echo install >> "$CALLS"');
   stub("gradlew", `
-    echo build >> "$CALLS"
+    if [[ "$*" == *"-Pmperf.centralMirror"* ]]; then
+      echo mirror >> "$CALLS"
+    else
+      echo build >> "$CALLS"
+    fi
     if [[ "$*" != *"--max-workers=2"* || "$ALWAYS_FAIL" == yes ]]; then
       echo "$ERROR" >&2
       exit 1
     fi`);
   for (const [error, alwaysFail, expected] of [
     ["compilation failed", "no", "build"],
-    ["Received status code 429", "yes", "build delay build"],
-    ["Received status code 429", "no", "build delay build install install"],
+    ["Received status code 429", "yes", "build mirror"],
+    ["Received status code 429", "no", "build mirror install install"],
   ]) {
     const calls = path.join(root, "calls");
     fs.writeFileSync(calls, "");

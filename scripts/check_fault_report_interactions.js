@@ -4,6 +4,7 @@ async (page) => {
     if (!ok) throw Error(message);
   };
   await page.locator("#run").selectOption("0");
+  await page.locator("#showEvents").click();
   await page.locator("#reset").click();
   const totals = await page.evaluate(() => {
     const major = REPORT.runs[0].events.filter((e) => e.major);

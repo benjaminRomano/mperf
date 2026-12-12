@@ -118,15 +118,32 @@ Full usage details can be found in [CLI Reference Docs](/docs/cli.md)
 
 ### Startup Page Faults
 
-`mperf faults` captures fault order, file and section attribution, major/minor classification, cache evidence, and
-interactive Plotly visualizations. Reports are written to `artifacts/faults/` by default. The first run extracts a
+`mperf faults` opens **Startup layout** in a self-contained HTML report. Start with the app's files or search
+all mapped files by path or symbol. Each row represents one backing file. Its map uses byte offsets within that
+file and the captured page size. The right edge is the end of observed coverage. The map separates faulted pages,
+pages containing code, Android major faults or iOS file page-ins, and Android cache insertions when available.
+
+**Code locality** compares consecutive first touches of code-containing pages within the same file. It groups
+adjacent touched code pages, then ranks transitions between groups by shortest elapsed time, breaking ties by
+largest offset distance. Select either page to see its contents and inspect the original fault and stack.
+For example, on a 16 KiB device, pages 6 and 1 are 80 KiB apart. If they fault within a millisecond, check
+whether their methods also appear in CPU samples across repeated launches before changing a startup profile
+or linker order. Other symbols sharing a page may never execute. Neither the gap nor the page count measures
+bytes read from storage.
+
+Android distinguishes DEX headers and metadata from instruction ranges, compiled ODEX methods and sized native
+ELF functions. iOS uses UUID-matched file segments and symbol starts for the main image and loaded libraries.
+A page-aligned Instruments address only identifies candidate names on that page. Missing or ambiguous mappings
+remain visible in **Event explorer**, along with stacks, individual faults and supporting capture evidence.
+
+Reports are written to `artifacts/faults/` by default. The first run extracts a
 versioned analysis engine into `~/.mperf/cache/faults-engine/`. Capture orchestration, trace preprocessing, VDEX/DEX
 validation, Instruments XML parsing, and report generation run in Kotlin. No Python or `uv` runtime is needed for
 either fault command. Android and iOS use the same offline viewer and bundled Plotly assets.
 Android preprocessing downloads the host's pinned Perfetto v58.2 native trace processor on first use, verifies its
 size and SHA-256, and reuses the verified cache afterward. That first download requires network access.
 
-The report stays within the browser viewport. Sources, plots, and the collapsible selected-fault dock scroll
+In **Event explorer**, sources, plots, and the collapsible selected-fault dock scroll
 independently. Stack charts start with all matching faults visible, with callers at the top and faulting frames below.
 Pinch (or Ctrl+wheel) zooms around the pointer; WASD pans without changing selection; Escape resets the viewport.
 The fault list retains one row per event: click a blue frame name to inspect its complete captured stack.
@@ -200,7 +217,8 @@ and zero loss. No nearest-time or ordinal stitching is performed. Invalid/unboun
 explicit warning, without invalidating usable native data. A valid independent stack stream is not relabeled as exact
 page attribution when native matches are unavailable. DWARF recording is intrusive and may lose samples on large apps.
 
-DWARF defaults to 4096 kernel ring pages per CPU and a 256 MiB userspace buffer. Tune these independently with
+With `--dwarf-stacks`, Simpleperf defaults to a 64 MiB kernel ring per CPU (16,384 pages on a 4 KiB kernel,
+4,096 pages on a 16 KiB kernel) and a 256 MiB userspace buffer. Tune these independently with
 `--dwarf-kernel-pages` (power of two, 64–16384) and `--dwarf-user-buffer-mb` (16–2048). Kernel-ring loss calls for
 kernel headroom; increasing only the userspace buffer cannot repair it. Larger buffers consume target RAM and can
 change the workload. Keep capture period one and zero-loss validation; compare buffer settings alongside results.
@@ -230,8 +248,8 @@ The recorder is started first and the app is not launched until `xctrace` emits 
 capture records host-monotonic recorder-ready and launch timestamps so this ordering can be audited after the fact.
 Every retained row is filtered by the numeric launch PID and process identity, guarding against PID reuse. The
 report attributes frames to the installed application bundle root, including bundled frameworks and `.appex`
-extensions; similarly structured binaries from another app are excluded. Code-ordering candidates require the
-faulting binary itself—not merely a caller deeper in the stack—to be app-bundle owned.
+extensions. The layout view determines app ownership from the mapped file. The reader can be in a different
+image entirely. Replay can use a local `--app` bundle when the original installation path is unavailable.
 
 Simulator cache verification inventories app-bundle files and checks their residency with `mincore` immediately before
 launch. `auto` first attempts the host `purge` utility and can use bounded memory pressure when
@@ -500,19 +518,27 @@ scripts/test.sh android.discovery
 scripts/test.sh android.start        # all ad hoc profilers
 scripts/test.sh android.collect.perfetto
 scripts/test.sh android.collect.heap  # trace, CPU samples and HPROF together
+scripts/test.sh android.faults       # rooted startup capture and window checks
+scripts/test.sh android.compatibility # profiler and rooted fault suites together
 scripts/test.sh ios                  # live capture and saved trace conversion
 scripts/test.sh ios.capture
 scripts/test.sh ios.convert
+scripts/test.sh ios.faults           # opt-in VM trace and sparse dylib layout
 ```
 
 Both `android.start` and `android.collect` accept `.perfetto`, `.method` or `.simpleperf`.
 Rooted compatibility testing stays opt-in via `scripts/test.sh android.faults` and requires the NDK as described below.
+The iOS fault suite skips cache purge. It runs separately because the raw Instruments VM trace covers the entire
+host. Temporary recordings are removed unless `MPERF_INTEGRATION_ARTIFACTS` is set. With either generated fixture
+report open in Playwright, use `playwright-cli run-code "$(cat scripts/check_fault_report_layout.js)"` to check
+the layout and its link to the original event.
 Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM tests.
 
 ### CI compatibility and failure evidence
 
 PR checks run Android 17 (API 37) and boot the newest available iPhone Simulator while Gradle prepares.
-CI retries the fixture build once on an HTTP 429 from a dependency repository, before installing either APK. A separate **Android compatibility**
+On an HTTP 429, CI retries the fixture build once with [Google's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror)
+before installing either APK. A separate **Android compatibility**
 workflow runs weekly and on manual dispatch: API 29, 33, 35, and 36 with 4 KB kernel pages. Each run checks the device's
 actual API level, `getconf PAGE_SIZE`, and `/proc/self/smaps` kernel page size before installing fixtures;
 a missing image or mismatched page size fails visibly instead of silently reducing coverage. This matrix tests capture
@@ -550,7 +576,7 @@ This workflow configuration is not evidence of a successful physical-hardware ru
 and artifacts before claiming device compatibility. For a local dedicated emulator run after installing the NDK:
 
 ```bash
-bash scripts/run-android-integration.sh emulator-5554 35 4096 emulator faults
+bash scripts/run-android-integration.sh emulator-5554 35 4096 emulator compatibility
 ```
 
 ## Releasing
