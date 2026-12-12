@@ -138,7 +138,12 @@ class IosProfilerIntegrationTest {
                 """.trimIndent()
             val database = output.resolve("page_faults.sqlite")
             val rows = shell.runArguments(listOf("sqlite3", "-readonly", "-json", database.toString(), query)).stdout
-            val summary = JsonParser.parseString(rows).asJsonArray.single().asJsonObject
+            val summary =
+                JsonParser
+                    .parseString(rows)
+                    .asJsonArray
+                    .single()
+                    .asJsonObject
             assertEquals(count, summary["events"].asInt)
             assertEquals(1, summary["processes"].asInt)
             assertEquals(pid, summary["pid"].asLong)
