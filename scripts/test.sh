@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "Usage: scripts/test.sh {all|host|android[.discovery|.start[.FORMAT]|.collect[.FORMAT|.heap]|.faults]|ios[.capture|.convert|.faults]}"
+  echo "Usage: scripts/test.sh {all|host|android[.discovery|.start[.FORMAT]|.collect[.FORMAT|.heap]|.faults|.compatibility]|ios[.capture|.convert|.faults]}"
   echo "FORMAT is perfetto, simpleperf or method. Set ANDROID_SERIAL for emulator tests and optionally IOS_SIMULATOR_UDID."
   echo "ios.faults is opt-in because the raw Instruments VM trace includes all host processes."
 }
