@@ -57,6 +57,34 @@ val ATRACE_CATEGORIES =
         "wm",
     )
 
+internal fun cpuDataSource(
+    packageName: String,
+    coldCache: Boolean = false,
+) = dataSource {
+    config =
+        dataSourceConfig {
+            name = "linux.perf"
+            perfEventConfig =
+                perfEventConfig {
+                    // Perfetto checks cmdline when first draining a PID and caches the decision.
+                    // Batch a little longer so a new app can finish adopting its process name.
+                    // Cache eviction delays the rename further. Each 250 ms at 100 Hz can use ~1.6 MiB per CPU.
+                    ringBufferReadPeriodMs = if (coldCache) 500 else 250
+                    ringBufferPages = if (coldCache) 1024 else 512
+                    timebase =
+                        timebase {
+                            counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK
+                            frequency = CPU_SAMPLE_HZ
+                            timestampClock = PerfettoConfig.PerfEvents.PerfClock.PERF_CLOCK_MONOTONIC
+                        }
+                    callstackSampling =
+                        callstackSampling {
+                            scope = scope { targetCmdline.add(packageName) }
+                        }
+                }
+        }
+}
+
 // Largely copied from the Perfetto config used by Macrobenchmark
 fun createPerfettoConfig(
     packageName: String,
@@ -86,31 +114,7 @@ fun createPerfettoConfig(
             }
 
         if (sampleStacks && adb.sdkVersion >= 33) {
-            dataSources +=
-                dataSource {
-                    config =
-                        dataSourceConfig {
-                            name = "linux.perf"
-                            perfEventConfig =
-                                perfEventConfig {
-                                    // Perfetto checks cmdline when first draining a PID and caches the decision.
-                                    // Batch a little longer so a new app can finish adopting its process name.
-                                    ringBufferReadPeriodMs = 250
-                                    // 25 samples per CPU at 100 Hz can use ~1.6 MiB of stack records.
-                                    ringBufferPages = 512
-                                    timebase =
-                                        timebase {
-                                            counter = PerfettoConfig.PerfEvents.Counter.SW_CPU_CLOCK
-                                            frequency = CPU_SAMPLE_HZ
-                                            timestampClock = PerfettoConfig.PerfEvents.PerfClock.PERF_CLOCK_MONOTONIC
-                                        }
-                                    callstackSampling =
-                                        callstackSampling {
-                                            scope = scope { targetCmdline.add(packageName) }
-                                        }
-                                }
-                        }
-                }
+            dataSources += cpuDataSource(packageName)
         }
 
         dataSources +=

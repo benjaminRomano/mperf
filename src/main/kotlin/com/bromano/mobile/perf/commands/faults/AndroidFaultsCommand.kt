@@ -72,6 +72,10 @@ class AndroidFaultsCommand(
     ).flag(default = false)
     private val pullArtifacts by option("--pull-artifacts", help = "Pull APK and ART files for section attribution")
         .flag("--no-pull-artifacts", default = true)
+    private val cpuSamples by option(
+        "--cpu-samples",
+        help = "Sample the app's CPU stacks at 100 Hz during startup (Android 13+)",
+    ).flag(default = false)
     private val ioEvidence by option(
         "--io-evidence",
         help = "Capture available block I/O and scheduler events; export separate startup context CSVs",
@@ -130,6 +134,7 @@ class AndroidFaultsCommand(
                     dwarfKernelPages = dwarfKernelPages,
                     dwarfUserBufferMb = dwarfUserBufferMb,
                     reclaimMappedApks = reclaimMappedApks,
+                    cpuSamples = cpuSamples,
                     ioEvidence = ioEvidence,
                     compilation = compilation,
                 ),

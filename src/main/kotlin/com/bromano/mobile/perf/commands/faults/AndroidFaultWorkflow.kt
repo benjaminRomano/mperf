@@ -27,6 +27,7 @@ data class AndroidFaultRequest(
     val dwarfStacks: Boolean = false,
     val reclaimMappedApks: Boolean = false,
     val compilation: String = "speed-profile",
+    val cpuSamples: Boolean = false,
     val ioEvidence: Boolean = false,
     val mapping: Path? = null,
     val dwarfKernelPages: Int? = null,

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AndroidFaultsCommandTest {
@@ -34,7 +35,7 @@ class AndroidFaultsCommandTest {
             command.test(
                 "--mapping $mapping --device emulator-5554 --out $output --reboot-before-collect " +
                     "--max-resident-pages 0 --settle-ms 900 --native-stacks --dwarf-stacks " +
-                    "--dwarf-kernel-pages 8192 --dwarf-user-buffer-mb 512 --reclaim-mapped-apks --overwrite --no-open",
+                    "--dwarf-kernel-pages 8192 --dwarf-user-buffer-mb 512 --reclaim-mapped-apks --cpu-samples --overwrite --no-open",
             )
 
         assertEquals(0, result.statusCode, result.output)
@@ -51,6 +52,7 @@ class AndroidFaultsCommandTest {
         assertEquals(8192, request.dwarfKernelPages)
         assertEquals(512, request.dwarfUserBufferMb)
         assertTrue(request.reclaimMappedApks)
+        assertTrue(request.cpuSamples)
         assertTrue(request.overwrite)
         assertEquals("speed-profile", request.compilation)
     }
@@ -79,6 +81,7 @@ class AndroidFaultsCommandTest {
         assertEquals(0, result.statusCode, result.output)
         val request = workflow.requests.single()
         assertTrue(request.skipCollect)
+        assertFalse(request.cpuSamples)
         assertEquals(null, request.dwarfKernelPages)
         assertEquals(null, request.packageName)
         assertTrue(!request.pullArtifacts)

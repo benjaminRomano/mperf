@@ -63,20 +63,22 @@ internal class AndroidFaultProcessor {
         }
         validateIntegrity(metadata)
         val trace = output.resolve("faults.pftrace")
-        val startup = queryStartup(trace, metadata["package"].toString(), (metadata["pid"] as Number).toLong())
-        val traceFailures =
+        val pid = (metadata["pid"] as Number).toLong()
+        val startup = queryStartup(trace, metadata["package"].toString(), pid)
+        val sampling = metadata["cpu_sampling"] == true
+        val (sampleLoss, traceFailures) =
             query(
                 trace,
                 """
                 SELECT name, severity, source, value FROM stats
-                WHERE severity IN ('error', 'data_loss') AND value != 0
+                WHERE (severity IN ('error', 'data_loss') OR name = 'perf_cpu_lost_records') AND value != 0
                 ORDER BY name, source;
                 """.trimIndent(),
-            )
+            ).partition { sampling && it["name"] == "perf_cpu_lost_records" }
         require(traceFailures.isEmpty()) {
             "Perfetto trace integrity failures: ${traceFailures.joinToString { "${it["name"]}=${it["value"]}" }}"
         }
-        metadata["trace_integrity"] = mapOf("errors_or_data_loss" to 0)
+        metadata["trace_integrity"] = mapOf("errors_or_data_loss" to sampleLoss.size)
         metadata["startup"] =
             mapOf(
                 "id" to startup.id,
@@ -88,7 +90,10 @@ internal class AndroidFaultProcessor {
                 "end_marker" to startup.endMarker,
             )
 
-        val pid = (metadata["pid"] as Number).toLong()
+        if (sampling) {
+            val lost = sampleLoss.sumOf { it.getValue("value").toLong() }
+            AndroidCpuSamples.export(metadata, pid, startup, lost) { query(trace, it) }
+        }
         val pageSize = (metadata["page_size"] as Number).toLong()
         val snapshot = parseMaps(Files.readString(output.resolve("maps.txt")))
         val mappingEvents = parseMappingEvents(output.resolve("mapping_events.csv"), pid)
