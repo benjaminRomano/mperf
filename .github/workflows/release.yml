@@ -72,9 +72,6 @@ jobs:
       - name: Set up JVM build
         uses: ./.github/actions/setup-build
 
-      - name: Test install and uninstall scripts
-        run: scripts/test-install.sh
-
       - name: Build (tests + fat jar)
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
@@ -112,6 +109,12 @@ jobs:
           (cd "$OUT_DIR" && shasum -a 256 -c "$BASENAME.sha256")
           echo "asset_jar=$OUT_DIR/$BASENAME" >> "$GITHUB_OUTPUT"
           echo "asset_sum=$OUT_DIR/$BASENAME.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Test staged installation, upgrade, profiling commands and offline reports
+        timeout-minutes: 5
+        env:
+          ASSET_JAR: ${{ steps.prep.outputs.asset_jar }}
+        run: scripts/test-install.sh "$ASSET_JAR"
 
       - name: Attest release artifact provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

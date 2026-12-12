@@ -59,3 +59,19 @@ The first replay checks the report and primes the native tool cache. CI then rep
 Each packaged invocation must finish in 12 seconds with at most 640 MiB peak RSS and a 10 MiB HTML report.
 Wall time includes JVM startup and report generation. Peak RSS is the process high-water mark reported by
 `wait4`. These limits catch large regressions on shared hosts. Compare multiple local runs for smaller changes.
+
+## Validate a release candidate locally
+
+Build a versioned JAR and checksum, then run the same installation and replay check as the release workflow.
+These commands create local files only.
+
+```bash
+./gradlew -PreleaseVersion=0.0.1-rc.1 shadowJar
+jar=build/libs/mperf-0.0.1-rc.1-all.jar
+shasum -a 256 "$jar" > "$jar.sha256"
+scripts/test-install.sh "$jar"
+```
+
+The check installs a synthetic previous version in a temporary directory, rejects a broken upgrade, installs
+the exact candidate through the versioned installer, checks both platform aliases and processes both golden
+captures using the installed launcher. It uninstalls the temporary artifacts before returning.
