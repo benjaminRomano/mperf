@@ -185,6 +185,8 @@ class XcodeUtils(
             awaitSimulatorProcessRegistration()
         }
         lastRecordedProcessId = simulatorProcessId
+        // Allocations and VM Tracker require a single process registered on the simulator.
+        val attach = boundDeviceIsSimulator && (template == "Allocations" || "Allocations" in instruments)
         val cmd =
             "exec " +
                 buildList {
@@ -193,7 +195,7 @@ class XcodeUtils(
                     add("record")
                     add("--template")
                     add(template)
-                    if (deviceId != null && !boundDeviceIsSimulator) {
+                    if (deviceId != null && (!boundDeviceIsSimulator || attach)) {
                         add("--device")
                         add(deviceId)
                     }
@@ -208,7 +210,9 @@ class XcodeUtils(
                         add("--time-limit")
                         add(timeLimit)
                     }
-                    if (boundDeviceIsSimulator) {
+                    if (attach) {
+                        addAll(listOf("--attach", requireNotNull(simulatorProcessId).toString()))
+                    } else if (boundDeviceIsSimulator) {
                         // Simulator applications are host processes. Recording the host avoids the CoreSimulator
                         // remote-target handshake, which can hang indefinitely on recent Xcode versions.
                         add("--all-processes")
