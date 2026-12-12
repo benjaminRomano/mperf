@@ -79,6 +79,7 @@ class AndroidCollectCommandTest {
         val command = shell.runArgumentsCalls.first().last()
         assertContains(command, "-e class 'Example#startup'")
         assertContains(command, "androidx.benchmark.profiling.mode StackSampling")
+        assertContains(command, "androidx.benchmark.profiling.sampleFrequency 100 ")
         assertContains(command, "androidx.benchmark.dryRunMode.enable true")
         assertTrue(
             shell.runArgumentsCalls
@@ -95,6 +96,7 @@ class AndroidCollectCommandTest {
         val command = shell.runArgumentsCalls[1].last()
         assertContains(command, "-e class 'Second#startup'")
         assertContains(command, "profiling.mode None")
+        assertTrue("sampleFrequency" !in command)
     }
 
     @Test

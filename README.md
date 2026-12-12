@@ -320,11 +320,12 @@ aperf collect -p com.example.app -t com.example.benchmark.SomeBenchmark#case
 ```
 
 On API 33+, `collect` requests AndroidX stack sampling in the same Perfetto recording as the benchmark.
+Both `collect` and `start` request CPU clock samples at 100 Hz to reduce kernel buffer overruns.
+AndroidX can also sample context switches, so the total number of samples can exceed 100 per second.
 Use `--no-sampling` for a timeline only. Pass a fully qualified `package.Class#method` to skip discovery,
 or a method name to choose among matching cases. Each run pulls from its own output directory.
 For AndroidX 1.5 archives, mperf extracts a single protobuf and preserves multi-stream ZIPs for Perfetto.
 
-On API 33+, the default ad hoc trace also requests CPU stack samples for the target at 100 Hz.
 Use a profileable or debuggable app. Device policy, app activity and kernel support affect sample availability.
 Use `--no-sampling` for timeline only. Older devices keep timeline capture. A binary `--configPb` replaces
 the entire generated configuration. Press Enter to finalize the recording. `--ui none` saves locally
