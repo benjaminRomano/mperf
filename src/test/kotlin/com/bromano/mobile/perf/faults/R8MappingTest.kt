@@ -46,10 +46,17 @@ class R8MappingTest {
         val marker = """~~R8{"pg-map-id":"abc"}""".toByteArray()
         val warnings = mutableListOf<String>()
         val app = "/data/app/demo-x/base.apk"
-        assertEquals(mapping, mapping.forDex(app, marker, warnings))
-        assertNull(mapping.forDex("/data/app/other-x/base.apk", marker, warnings))
+        val match = mapping.forDex(app, marker, warnings)
+        assertEquals("Lexample/Launch;->preload([Lexample/Item;)V", match.sourceProfile("La;->b([Le;)V"))
+        assertEquals("Lexample/Launch;->renamed(Ljava/lang/String;)V", match.sourceProfile("La;->d(I)V"))
+        assertEquals("", match.sourceProfile("La;->c()V"))
+        assertEquals("", match.sourceProfile("La;->unknown()V"))
+        assertNull(mapping.forDex("/data/app/other-x/base.apk", marker, warnings).names)
         assertTrue(warnings.isEmpty())
-        assertNull(mapping.forDex(app, """~~R8{"pg-map-id":"xyz"}""".toByteArray(), warnings))
+        val wrong = mapping.forDex(app, """~~R8{"pg-map-id":"xyz"}""".toByteArray(), warnings)
+        assertNull(wrong.names)
+        assertEquals("", wrong.sourceProfile("La;->b(I)I"))
         assertTrue("differs" in warnings.single())
+        assertEquals("", mapping.forDex(app, byteArrayOf(), warnings).sourceProfile("La;->b(I)I"))
     }
 }

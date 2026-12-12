@@ -123,6 +123,7 @@ class AndroidParityTest {
 
     @Test fun `OAT identities use the exact overloaded descriptor from the referenced compressed dex`() {
         val overloaded = dex()
+        """~~R8{"pg-map-id":"test"}""".toByteArray().copyInto(overloaded, 384)
         ByteBuffer
             .wrap(overloaded)
             .order(ByteOrder.LITTLE_ENDIAN)
@@ -143,12 +144,13 @@ class AndroidParityTest {
         val mapping =
             Files.writeString(
                 directory.resolve("mapping.txt"),
-                "demo.Launch -> example.Startup:\n    demo.Launch begin(demo.Launch) -> start\n",
+                "# pg_map_id: test\ndemo.Launch -> example.Startup:\n    demo.Launch begin(demo.Launch) -> start\n",
             )
         val named =
             AndroidOat.withProfiles(apk, listOf(method), mutableListOf(), R8Mapping(mapping, "demo"), "/data/app/demo-1/base.apk").single()
         assertEquals("demo.Launch.begin(demo.Launch)", named.name)
         assertEquals(expected, named.profile)
+        assertEquals("Ldemo/Launch;->begin(Ldemo/Launch;)Ldemo/Launch;", named.region().range()["sourceProfile"])
         assertEquals(mapOf("start" to 10L, "end" to 20L, "name" to resolved.label, "profile" to expected), resolved.region().range())
         assertTrue(warnings.isEmpty())
         assertNull(AndroidOat.withProfiles(apk, listOf(method.copy(index = 1)), warnings).single().profile)

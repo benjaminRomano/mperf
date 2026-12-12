@@ -15,10 +15,11 @@ internal object AndroidOat {
         val name: String,
         val index: Int,
         val profile: String? = null,
+        val sourceProfile: String? = null,
     ) {
         val label get() = "$dex #$index: $name"
 
-        fun region() = AndroidBinary.Region(start, end, label, profile = profile)
+        fun region() = AndroidBinary.Region(start, end, label, profile = profile, sourceProfile = sourceProfile)
     }
 
     private val methodLine = Regex("^  \\d+: (.+) \\(dex_method_idx=(\\d+)\\)$")
@@ -220,7 +221,7 @@ internal object AndroidOat {
         mapping: R8Mapping? = null,
         remote: String = "",
     ): List<Method> {
-        val mappings = mutableMapOf<String, R8Mapping?>()
+        val mappings = mutableMapOf<String, R8Mapping.Match?>()
         val profiles = mutableMapOf<String, Map<Int, String>>()
         ZipFile(apk.toFile()).use { zip ->
             for ((dex, group) in methods.groupBy { it.dex }) {
@@ -234,7 +235,12 @@ internal object AndroidOat {
         }
         return methods.map { method ->
             val profile = profiles[method.dex]?.get(method.index) ?: return@map method
-            method.copy(profile = profile, name = mappings[method.dex]?.method(profile) ?: method.name)
+            val match = mappings[method.dex]
+            method.copy(
+                profile = profile,
+                name = match?.names?.method(profile) ?: method.name,
+                sourceProfile = match?.sourceProfile(profile),
+            )
         }
     }
 

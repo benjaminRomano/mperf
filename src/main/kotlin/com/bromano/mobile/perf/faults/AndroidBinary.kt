@@ -25,6 +25,7 @@ internal object AndroidBinary {
         val address: Long = 0,
         val executable: Boolean = false,
         val profile: String? = null,
+        val sourceProfile: String? = null,
     ) {
         fun range(): Map<String, Any> =
             buildMap {
@@ -32,6 +33,7 @@ internal object AndroidBinary {
                 put("end", end)
                 put("name", name)
                 if (profile != null) put("profile", profile)
+                if (sourceProfile != null) put("sourceProfile", sourceProfile)
             }
     }
 
@@ -227,7 +229,7 @@ internal object AndroidBinary {
         data: ByteArray,
         offsets: SortedSet<Long> = sortedSetOf(),
         requested: Set<Int>? = null,
-        mapping: R8Mapping? = null,
+        mapping: R8Mapping.Match? = null,
     ): Dex =
         runCatching {
             require(
@@ -333,7 +335,7 @@ internal object AndroidBinary {
 
             fun type(index: Long): String {
                 val name = descriptor(index).removeSurrounding("L", ";").replace('/', '.')
-                return mapping?.owner(name) ?: name
+                return mapping?.names?.owner(name) ?: name
             }
 
             val prototypes = mutableMapOf<Int, String>()
@@ -371,8 +373,8 @@ internal object AndroidBinary {
             }
 
             fun member(at: Long): String {
-                if (mapping != null && at in methodsAt until methodsAt + 8 * methodCount) {
-                    mapping.method(profile(at))?.let { return it }
+                if (mapping?.names != null && at in methodsAt until methodsAt + 8 * methodCount) {
+                    mapping.names.method(profile(at))?.let { return it }
                 }
                 return type(b.u16(at).toLong()) + "." + string(b.u32(at + 4))
             }
@@ -433,7 +435,9 @@ internal object AndroidBinary {
                         val end = instructions + 2 * b.u32(code + 12)
                         require(end <= dataEnd)
                         if (end > instructions) {
-                            result += Region(instructions, end, member(at), profile = profile(at))
+                            val runtime = profile(at)
+                            result +=
+                                Region(instructions, end, member(at), profile = runtime, sourceProfile = mapping?.sourceProfile(runtime))
                         }
                     }
                 }
