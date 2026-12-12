@@ -310,12 +310,12 @@ class XcodeUtils(
         val isAvailable: Boolean,
     )
 
-    private companion object {
-        const val SIMULATOR_LIST_COMMAND = "xcrun simctl list devices available --json"
+    internal companion object {
+        private const val SIMULATOR_LIST_COMMAND = "xcrun simctl list devices available --json"
 
         // The deadline includes Xcode startup and symbolication, which can take minutes on hosted Macs.
-        val XCTRACE_FINALIZATION_GRACE_MILLIS = TimeUnit.MINUTES.toMillis(5)
-        val XCTRACE_TIME_LIMIT = Regex("""^(\d+)(ms|s|m|h)$""")
+        private val XCTRACE_FINALIZATION_GRACE_MILLIS = TimeUnit.MINUTES.toMillis(5)
+        private val XCTRACE_TIME_LIMIT = Regex("""^(\d+)(ms|s|m|h)$""")
 
         fun recordingCompletionTimeoutMillis(timeLimit: String): Long {
             val match =

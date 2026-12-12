@@ -137,11 +137,11 @@ internal class IosFaultCollector(
                 residency += afterLaunch
                 cache["residency_after_target_launch"] = summarize(afterLaunch)
             }
+            IosRecordingLifecycle.awaitCompletion(recording.process, timeLimit) { recordingLogs(recording) }
         } catch (error: Throwable) {
             abort(recording)
             throw error
         }
-        finish(recording, Duration.ofSeconds(timeLimit.toLong() + 45))
         val capturedPid = requireNotNull(targetPid) { "Target launch did not return a PID" }
         val readyNs = requireNotNull(recording.readyNs) { "Recording readiness timestamp is missing" }
         val capturedLaunchNs = requireNotNull(launchNs) { "Target launch timestamp is missing" }
@@ -796,29 +796,15 @@ internal class IosFaultCollector(
             else -> null
         }
 
-    private fun finish(
-        recording: Recording,
-        timeout: Duration,
-    ) {
-        try {
-            if (!recording.process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                recording.process.destroy()
-                if (!recording.process.waitFor(15, TimeUnit.SECONDS)) recording.process.destroyForcibly()
-            }
-            require(recording.process.exitValue() == 0) {
-                "xctrace failed (${recording.process.exitValue()}): ${recordingLogs(recording)}"
-            }
-        } finally {
-            if (recording.listener.isAlive) recording.listener.destroyForcibly()
-        }
-    }
-
     private fun abort(recording: Recording) {
         if (recording.process.isAlive) {
             Processes.run(listOf("/bin/kill", "-INT", recording.process.pid().toString()), check = false)
             if (!recording.process.waitFor(15, TimeUnit.SECONDS)) {
                 recording.process.destroy()
-                if (!recording.process.waitFor(5, TimeUnit.SECONDS)) recording.process.destroyForcibly()
+                if (!recording.process.waitFor(5, TimeUnit.SECONDS)) {
+                    recording.process.destroyForcibly()
+                    recording.process.waitFor(5, TimeUnit.SECONDS)
+                }
             }
         }
         if (recording.listener.isAlive) recording.listener.destroyForcibly()
