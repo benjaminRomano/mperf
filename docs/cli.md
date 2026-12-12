@@ -10,6 +10,7 @@
 | Name | Description |
 |---|---|
 | analyze | Summarize saved launches or compare two builds offline |
+| prune | Preview expired startup sessions. Only --apply removes files. |
 | faults | Analyze startup page-fault patterns on Android or iOS |
 | ios |  |
 | android |  |
@@ -31,6 +32,16 @@
 | Name | Description |
 |---|---|
 | CAPTURES | Baseline capture.json files, fault directories or repeated launch directories |
+
+## prune
+**Options**
+
+| Name(s) | Metavar | Description |
+|---|---|---|
+| --root | path | Parent directory of managed sessions |
+| --older-than-days | int | Keep sessions created in the last N days |
+| --apply |  | Delete the listed sessions |
+| --help, -h |  | Show this message and exit |
 
 ## faults
 **Options**
