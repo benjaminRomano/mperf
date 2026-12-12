@@ -77,13 +77,6 @@ class InstrumentsProfiler(
         }
     }
 
-    override fun executeTest(
-        packageName: String,
-        instrumentationRunner: String,
-        testCase: String,
-        output: Path,
-    ): Unit = throw UnsupportedOperationException("Instruments does not support Android instrumentation test collection")
-
     private companion object {
         const val XCTRACE_MAX_ATTEMPTS = 2
         val XCTRACE_RETRYABLE_FAILURES =

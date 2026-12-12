@@ -4,10 +4,10 @@ import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.Logger
 import com.bromano.mobile.perf.utils.Shell
 import com.bromano.mobile.perf.utils.downloadVerified
+import com.bromano.mobile.perf.utils.openDownload
 import com.bromano.mobile.perf.utils.sha256
 import com.bromano.mobile.perf.utils.shellQuote
 import java.io.File
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -105,7 +105,7 @@ internal class SimpleperfTools(
             }
 
         Logger.info("Installing simpleperf scripts...")
-        URI(simpleperfArchive).toURL().openStream().use { input ->
+        openDownload(simpleperfArchive).use { input ->
             Files.copy(input, tempArchive.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
 
