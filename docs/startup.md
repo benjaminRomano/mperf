@@ -1,0 +1,112 @@
+# Investigate startup I/O
+
+Use `mperf startup` to find code that the app touches together during launch but stores on distant pages.
+Start with several launches of one build. Measure startup time separately to check whether a layout change helps.
+
+## Record a session
+
+Use a dedicated rooted Android emulator or device with the app installed. The fault collector stops the app,
+drops the device page cache and checks app-file residency before launch. This example keeps the existing
+ART compilation state. Omit `--compilation as-is` to request and verify the default `speed-profile` filter.
+
+```bash
+mperf startup --platform android -p com.example.app --runs 5 --compilation as-is -o session
+```
+
+For iOS, build an app for the selected Simulator and boot it in Xcode. This example installs the app and
+leaves the Mac's cache untouched. Storage activity reflects the host and the raw trace can include other
+processes. The default `auto` policy attempts a host-wide cache purge on Simulator.
+
+```bash
+mperf startup --platform ios --app build/Example.app --runs 5 --cache-policy none -o ios-session
+```
+
+Use `--device` to select a serial or UDID. Each session needs a new directory. Without `-o`, mperf creates
+one under `artifacts/startup/`. `--runs` accepts 1 to 20 and defaults to one. Select a recording type
+with `--preset`, for example `--preset io`.
+
+| Preset | Android | iOS |
+| --- | --- | --- |
+| `startup` (default) | Page faults, file mappings and Perfetto | Virtual Memory Trace and Time Profiler |
+| `io` | Startup plus available block I/O and scheduler events | Same recording as `startup` |
+| `cpu` | Interactive Perfetto recording or a Macrobenchmark with `-t` | Time Profiler |
+| `memory` | Macrobenchmark trace and a local HPROF heap dump | Allocations |
+
+The `startup` and `io` presets request CPU samples by default. Android stack sampling requires API 33+.
+Use `--no-cpu-samples` for a fault-only investigation. For iOS CPU and memory recordings, use `-b` with
+the installed app's bundle ID and `--time-limit` in seconds.
+
+For an Android memory session, install the benchmark APK and choose a test that starts the app. This
+[Macrobenchmark](../README.md#one-shot-macrobenchmark-with-a-heap-dump) runs once without profiling
+for timing, then again to collect the sampled trace and heap dump.
+
+```bash
+mperf startup --platform android -p com.example.app --preset memory --timing \
+  -t com.example.benchmark.StartupBenchmark#warmStartup -o memory-session
+```
+
+## Read the reports
+
+Open `session/summary/index.html` for the `startup` or `io` summary. Look for jumps between groups of
+code pages in the same file that recur across launches. Check how soon the app touches the second page.
+For example, first touches of pages 6 and 1 on a 16 KiB device are 80 KiB apart. That distance describes
+file layout. It tells you neither how many bytes the device read nor how long the app waited.
+
+Open `session/run-01/report.html` to inspect the original faults, their stacks and the code sharing each
+page. Each `run-XX/` has its own report and portable `capture.json`. Check capture health and cache state
+before acting on a pattern. A CPU sample matched to a method in the same launch supports investigating it.
+Sampling can miss short calls, and other code on the page may never execute. Ambiguous names are excluded
+from suggestions. A sample alone cannot identify which instruction caused a fault.
+
+For minified Android builds, supply the exact build's `--mapping path/to/mapping.txt` when recording.
+Check the R8 map ID and source descriptors before using any rules. For native code, supply unstripped
+Android libraries with `--native-symbols` or matching iOS symbol bundles with `--dsym`. Repeat either
+option for multiple images. See [fault attribution and cache policies](../README.md#startup-page-faults).
+
+## Compare builds and export suggestions
+
+`mperf analyze` works offline on `startup` or `io` sessions, fault directories or `capture.json` files.
+It writes `index.html` and `analysis.json` to a new directory. Comparisons and exports run only on request.
+
+```bash
+mperf analyze session --export -o suggestions
+```
+
+Review `startup-prof.txt` for Android Startup Profile rules. On iOS, each eligible image gets its own
+linker order file, `order-1.txt`, `order-2.txt` and so on. The `exports` field in `analysis.json` maps each
+image to its file. Only unambiguous sampled code qualifies, so a run can produce no export.
+
+Apply a small set of reviewed changes, rebuild and install the candidate. Repeat the original capture
+with `-o candidate` on the same device. Keep the app, kernel page size, cache policy and compilation
+settings consistent. Use separate, unprofiled measurements for each build.
+
+```bash
+mperf analyze session --compare candidate --timings before.json --compare-timings after.json \
+  --export -o comparison
+```
+
+Use `--timings` for the baseline and `--compare-timings` for the candidate. Each file can be a JSON
+array of positive milliseconds such as `[381, 392, 389]` or an AndroidX
+benchmark report with exactly one benchmark reporting time to initial display (TTID) in
+`metrics.timeToInitialDisplayMs.runs`. On Android, `aperf collect --timing` runs the measurement before
+profiling and saves the report in a separate `.timing` directory. Timing samples form independent groups.
+
+With `--compare`, exports include only the candidate build. Changes are candidate medians minus baseline
+medians. Check that recurring jumps and file-backed page-ins decline, then verify the timing improvement
+across repeated measurements. Use `--allow-incomparable` only to explore differing capture settings.
+
+## Clean up old sessions
+
+Sessions are kept by default. Preview the eligible directories before applying a cleanup.
+
+```bash
+mperf prune --older-than-days 30
+mperf prune --older-than-days 30 --apply
+```
+
+The default parent is `artifacts/startup/`. Use `--root` to select a different parent.
+Pruning checks direct children against `session.json`. It skips links, extra or missing files, file size
+changes and files newer than the manifest. Keep new analyses outside a managed session.
+
+To clean up after a successful recording, add `--retain-days 30` to `mperf startup` using its default
+output location. Automatic cleanup is unavailable with `--out`.
