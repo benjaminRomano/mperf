@@ -9,9 +9,28 @@
 
 | Name | Description |
 |---|---|
+| analyze | Summarize saved launches or compare two builds offline |
 | faults | Analyze startup page-fault patterns on Android or iOS |
 | ios |  |
 | android |  |
+
+## analyze
+**Options**
+
+| Name(s) | Metavar | Description |
+|---|---|---|
+| --compare | path | Candidate capture or group. Repeat to add launches |
+| --allow-incomparable |  | Show differences in capture settings for exploratory comparisons |
+| --timings | path | Independent startup measurements as a JSON array in milliseconds |
+| --compare-timings | path | Independent candidate startup measurements in milliseconds |
+| --out, -o | path | New directory for the analysis |
+| --help, -h |  | Show this message and exit |
+
+**Arguments**
+
+| Name | Description |
+|---|---|
+| CAPTURES | Baseline capture.json files, fault directories or repeated launch directories |
 
 ## faults
 **Options**

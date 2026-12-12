@@ -3,6 +3,7 @@ package com.bromano.mobile.perf
 import com.bromano.mobile.perf.commands.android.AndroidCollectCommand
 import com.bromano.mobile.perf.commands.android.AndroidCommand
 import com.bromano.mobile.perf.commands.android.AndroidStartCommand
+import com.bromano.mobile.perf.commands.faults.AnalyzeCommand
 import com.bromano.mobile.perf.commands.faults.AndroidFaultsCommand
 import com.bromano.mobile.perf.commands.faults.FaultsCommand
 import com.bromano.mobile.perf.commands.faults.IosFaultsCommand
@@ -82,6 +83,7 @@ fun createRootCommand(
     faultEngine: FaultEngine = BundledFaultEngine(),
 ) = MobilePerfCommand()
     .subcommands(
+        AnalyzeCommand(),
         FaultsCommand().subcommands(
             AndroidFaultsCommand(shell, config, faultEngine),
             IosFaultsCommand(shell, config, faultEngine),
