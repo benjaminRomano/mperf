@@ -68,6 +68,8 @@ class PerfettoProfiler(
             if (configPb == null) Files.deleteIfExists(local)
             adb.shellResult("rm -f $config $trace", check = false)
         }
-        if (requireSamples) verifyTargetSamples(output, packageName)
+        if (configPb == null || requireSamples) {
+            verifyTargetSamples(output, packageName, requireSamples, sampleStacks && sdk >= 33)
+        }
     }
 }

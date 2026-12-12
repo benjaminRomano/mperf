@@ -30,16 +30,19 @@ internal class NativeTraceProcessor(
                 "$platform/trace_processor_shell" + if (platform.startsWith("windows")) ".exe" else ""
     }
 
+    private val target =
+        cache.resolve(
+            "${artifact.platform}-${artifact.checksum.take(16)}" +
+                if (artifact.platform.startsWith("windows")) ".exe" else "",
+        )
+
+    fun cached(): Path? = target.takeIf { valid(it) && Files.isExecutable(it) }
+
     fun materialize(): Path =
         synchronized(downloadLock) {
             Files.createDirectories(cache)
             FileChannel.open(cache.resolve(".download.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
                 channel.lock().use {
-                    val target =
-                        cache.resolve(
-                            "${artifact.platform}-${artifact.checksum.take(16)}" +
-                                if (artifact.platform.startsWith("windows")) ".exe" else "",
-                        )
                     if (!valid(target)) {
                         val bytes = fetch(artifact)
                         require(bytes.size == artifact.size && sha256(bytes) == artifact.checksum) {
