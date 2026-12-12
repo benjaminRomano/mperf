@@ -1,13 +1,30 @@
-name: Android compatibility
+name: Device compatibility
 
-# Deliberately not a pull_request workflow or a release gate.
 on:
-  schedule:
-    - cron: "23 6 * * 1"
   workflow_dispatch:
     inputs:
-      physical_device:
-        description: Also run on the dedicated, pre-rooted fixture device (main only)
+      target:
+        description: Device suite (physical Android requires the trusted main runner)
+        type: choice
+        options: [android, ios, both, physical]
+        default: android
+      android_api:
+        description: Android emulator API
+        type: choice
+        options: ["matrix", "29", "33", "35", "36", "37"]
+        default: "37"
+      android_suite:
+        description: Android tests (faults and compatibility require root)
+        type: choice
+        options: [profilers, faults, compatibility]
+        default: profilers
+      ios_runtime:
+        description: Installed iOS Simulator runtimes on the macOS runner
+        type: choice
+        options: [newest, oldest, both]
+        default: both
+      ios_faults:
+        description: Also run host-wide Instruments VM capture (no raw trace upload)
         type: boolean
         default: false
       physical_api:
@@ -25,12 +42,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-compatibility-${{ github.ref }}
+  group: device-compatibility-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   emulator:
-    name: Android API ${{ matrix.api }} / ${{ matrix.page_size }} bytes
+    name: Android API ${{ matrix.api }} / 4096 bytes
+    if: inputs.target == 'android' || inputs.target == 'both'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -39,13 +57,8 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - { api: 29, target: google_apis, page_size: 4096 }
-          - { api: 33, target: google_apis, page_size: 4096 }
-          - { api: 35, target: google_apis, page_size: 4096 }
-          - { api: 36, target: google_apis, page_size: 4096 }
-          # x86_64 ps16k simulates 16K userspace on a 4K kernel, not 16K fault/page-cache units.
-          # Real 16K kernel capture coverage is opt-in on the dedicated ARM64 physical device below.
+        # An x86_64 ps16k image still has a 4 KiB kernel. Test real 16 KiB pages on ARM64 hardware.
+        api: ${{ fromJSON(inputs.android_api == 'matrix' && '[29,33,35,36,37]' || format('[{0}]', inputs.android_api)) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,20 +73,23 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Test capture compatibility
+        env:
+          EXPECTED_API: ${{ matrix.api }}
+          SUITE: ${{ inputs.android_suite }}
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
+          api-level: ${{ matrix.api == 37 && '37.0' || matrix.api }}
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          ndk: ${{ env.ANDROID_NDK_VERSION }}
-          script: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" bash scripts/run-android-integration.sh emulator-5554 ${{ matrix.api }} ${{ matrix.page_size }} emulator compatibility
+          ndk: ${{ inputs.android_suite != 'profilers' && env.ANDROID_NDK_VERSION || '' }}
+          script: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" bash scripts/run-android-integration.sh emulator-5554 "$EXPECTED_API" 4096 emulator "$SUITE"
       - name: Preserve compatibility failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: compatibility-api${{ matrix.api }}-${{ matrix.page_size }}-${{ github.run_attempt }}
+          name: compatibility-api${{ matrix.api }}-${{ github.run_attempt }}
           retention-days: 7
           path: |
             build/reports/tests/
@@ -81,13 +97,50 @@ jobs:
             build/integration-artifacts/
             integration-fixtures/android/*/build/reports/
 
+  simulator:
+    name: iOS Simulator compatibility
+    if: inputs.target == 'ios' || inputs.target == 'both'
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: ./.github/actions/setup-build
+      - name: Profile each requested runtime
+        env:
+          RUNTIME: ${{ inputs.ios_runtime }}
+          TEST_FAULTS: ${{ inputs.ios_faults }}
+        run: |
+          xcodebuild -checkFirstLaunchStatus || sudo xcodebuild -runFirstLaunch
+          devices="$(scripts/select-ios-simulators.sh "$RUNTIME")"
+          xcrun simctl list runtimes
+          scripts/test.sh ios.convert
+          for device in $devices; do
+            export IOS_SIMULATOR_UDID="$device"
+            xcrun simctl list devices "$device"
+            scripts/test.sh ios.capture
+            if [[ "$TEST_FAULTS" == true ]]; then scripts/test.sh ios.faults; fi
+          done
+
+  physical-unavailable:
+    if: inputs.target == 'physical' && (github.ref != 'refs/heads/main' || vars.MPERF_PHYSICAL_CI_ENABLED != 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Physical tests require a dispatch from main with MPERF_PHYSICAL_CI_ENABLED=true."
+          exit 1
+
   physical:
-    name: Trusted rooted Android device
+    name: Trusted Android device
     # No PR events, PR refs, arbitrary checkout refs, or caller-selected runner labels.
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      inputs.physical_device &&
+      inputs.target == 'physical' &&
       vars.MPERF_PHYSICAL_CI_ENABLED == 'true'
     environment: rooted-device-compatibility
     runs-on: [self-hosted, Linux, X64, mperf-rooted-android]
@@ -118,18 +171,10 @@ jobs:
           ANDROID_SERIAL: ${{ vars.MPERF_ANDROID_SERIAL }}
           EXPECTED_API: ${{ inputs.physical_api }}
           EXPECTED_PAGE_SIZE: ${{ inputs.physical_page_size }}
+          SUITE: ${{ inputs.android_suite }}
         run: |
-          sdkmanager --install "ndk;$ANDROID_NDK_VERSION"
-          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
-          bash scripts/run-android-integration.sh "$ANDROID_SERIAL" "$EXPECTED_API" "$EXPECTED_PAGE_SIZE" physical compatibility
-      - name: Preserve physical fixture failure evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: physical-fixture-failure-${{ github.run_attempt }}
-          retention-days: 7
-          path: |
-            build/reports/tests/
-            build/test-results/
-            build/integration-artifacts/
-            integration-fixtures/android/*/build/reports/
+          if [[ "$SUITE" != profilers ]]; then
+            sdkmanager --install "ndk;$ANDROID_NDK_VERSION"
+            export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          fi
+          bash scripts/run-android-integration.sh "$ANDROID_SERIAL" "$EXPECTED_API" "$EXPECTED_PAGE_SIZE" physical "$SUITE"
