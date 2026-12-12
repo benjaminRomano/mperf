@@ -127,6 +127,12 @@ internal fun startupCapture(
             put("appPageIns", pages.sumOf { it.reads }.toDouble())
             put("totalPageIns", events.count { it["major"] == true }.toDouble())
             if (android) {
+                val verification = meta["cache_verification"] as? Map<*, *>
+                if (verification?.get("phase") == "before_launch") {
+                    verification.number("resident_pages")?.let { put("residentPages", it) }
+                }
+                meta.number("cpu_lost_records")?.let { put("cpuLostRecords", it) }
+                meta.number("cpu_skipped_samples")?.let { put("cpuSkippedSamples", it) }
                 val cache = io.rows("cache")
                 if (cache.isNotEmpty()) put("cachePages", cache.sumOf { it.number("page_count") ?: 1.0 })
                 val block = io.rows("block").filter { it["event"] == "block_rq_issue" && it["rwbs"].toString().startsWith("R") }
