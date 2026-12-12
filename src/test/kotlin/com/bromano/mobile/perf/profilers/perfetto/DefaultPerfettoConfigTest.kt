@@ -24,6 +24,8 @@ class DefaultPerfettoConfigTest {
                 .single { it.config.name == "linux.perf" }
                 .config.perfEventConfig
         assertEquals(100L, source.timebase.frequency)
+        assertEquals(250, source.ringBufferReadPeriodMs)
+        assertEquals(512, source.ringBufferPages)
         assertEquals(listOf("com.example"), source.callstackSampling.scope.targetCmdlineList)
         assertTrue(createPerfettoConfig("com.example", adb, false).dataSourcesList.none { it.config.name == "linux.perf" })
     }
