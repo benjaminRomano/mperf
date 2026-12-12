@@ -217,7 +217,8 @@ and zero loss. No nearest-time or ordinal stitching is performed. Invalid/unboun
 explicit warning, without invalidating usable native data. A valid independent stack stream is not relabeled as exact
 page attribution when native matches are unavailable. DWARF recording is intrusive and may lose samples on large apps.
 
-DWARF defaults to 4096 kernel ring pages per CPU and a 256 MiB userspace buffer. Tune these independently with
+With `--dwarf-stacks`, Simpleperf defaults to a 64 MiB kernel ring per CPU (16,384 pages on a 4 KiB kernel,
+4,096 pages on a 16 KiB kernel) and a 256 MiB userspace buffer. Tune these independently with
 `--dwarf-kernel-pages` (power of two, 64–16384) and `--dwarf-user-buffer-mb` (16–2048). Kernel-ring loss calls for
 kernel headroom; increasing only the userspace buffer cannot repair it. Larger buffers consume target RAM and can
 change the workload. Keep capture period one and zero-loss validation; compare buffer settings alongside results.
@@ -536,7 +537,8 @@ Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM te
 ### CI compatibility and failure evidence
 
 PR checks run Android 17 (API 37) and boot the newest available iPhone Simulator while Gradle prepares.
-CI retries the fixture build once on an HTTP 429 from a dependency repository, before installing either APK. A separate **Android compatibility**
+On an HTTP 429, CI retries the fixture build once with [Google's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror)
+before installing either APK. A separate **Android compatibility**
 workflow runs weekly and on manual dispatch: API 29, 33, 35, and 36 with 4 KB kernel pages. Each run checks the device's
 actual API level, `getconf PAGE_SIZE`, and `/proc/self/smaps` kernel page size before installing fixtures;
 a missing image or mismatched page size fails visibly instead of silently reducing coverage. This matrix tests capture

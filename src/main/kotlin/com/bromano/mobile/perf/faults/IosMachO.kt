@@ -223,7 +223,7 @@ internal object IosMachO {
         private val mappings =
             buildList {
                 binaries.distinctBy { Triple(it.path, it.uuid, it.loadAddress) }.forEach { binary ->
-                    if (binary.path.isBlank() || binary.uuid.isBlank()) return@forEach
+                    if (!binary.path.startsWith('/') || binary.uuid.isBlank()) return@forEach
                     val load =
                         binary.loadAddress.let { if (it.startsWith("0x")) it.drop(2).toLongOrNull(16) else it.toLongOrNull() }
                             ?: return@forEach

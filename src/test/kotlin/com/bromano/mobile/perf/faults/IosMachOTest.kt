@@ -47,6 +47,8 @@ class IosMachOTest {
         assertEquals("__TEXT,__text", result["read_section"])
         assertTrue(IosMachO.Resolver(listOf(binary.copy(uuid = "wrong")), 16384).resolve(0x200000210UL).isEmpty())
         assertTrue(IosMachO.Resolver(listOf(binary.copy(loadAddress = "")), 16384).resolve(0x200000210UL).isEmpty())
+        val relative = Path.of("").toAbsolutePath().relativize(file)
+        assertTrue(IosMachO.Resolver(listOf(binary.copy(path = relative.toString())), 16384).resolve(0x200000210UL).isEmpty())
         assertTrue(resolver.resolve(0x300000210UL).isEmpty())
         assertTrue(resolver.resolve(ULong.MAX_VALUE).isEmpty())
     }

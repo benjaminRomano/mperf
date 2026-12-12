@@ -181,6 +181,7 @@ function showMode(layout) {
   layoutMode = layout;
   document.body.classList.toggle("layout-mode", layout);
   $("layoutPanel").hidden = !layout;
+  document.body.scrollTop = 0;
   $("showLayout").setAttribute("aria-pressed", String(layout));
   $("showEvents").setAttribute("aria-pressed", String(!layout));
   if (!layout) update();
@@ -696,6 +697,8 @@ function selectFault(e) {
           .join("") +
         "</ol>"
       : "<p>No stack was captured for this fault.</p>");
+  $("detail").scrollTop = 0;
+  $("detailDock").scrollIntoView({ block: "nearest" });
   drawStacks();
 }
 function drawSites() {
