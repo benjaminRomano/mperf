@@ -143,7 +143,7 @@ class XcodeUtilsTest {
     }
 
     @Test
-    fun `record collects all host processes when simulator app is already running`() {
+    fun `Allocations attaches to the running app on its simulator`() {
         val simulatorShell = FakeShell()
         val simulatorId = "12345678-1234-1234-1234-123456789012"
         simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
@@ -163,13 +163,13 @@ class XcodeUtilsTest {
         )
 
         val recordedCommand = simulatorShell.newProcessBuilderCommands.single()
-        assertTrue(recordedCommand.contains("'--all-processes'"))
+        assertFalse(recordedCommand.contains("'--all-processes'"))
         assertTrue(recordedCommand.contains("'--template' 'Allocations'"))
         assertTrue(recordedCommand.contains("'--instrument' 'Core Animation'"))
         assertTrue(recordedCommand.contains("'--instrument' 'Time Profiler'"))
         assertTrue(simulatorShell.startProcessCommands.single().startsWith("kill -INT"))
-        assertFalse(recordedCommand.contains("'--attach'"))
-        assertFalse(recordedCommand.contains("'--device'"))
+        assertTrue(recordedCommand.contains("'--attach' '123'"))
+        assertTrue(recordedCommand.contains("'--device' '$simulatorId'"))
     }
 
     @Test

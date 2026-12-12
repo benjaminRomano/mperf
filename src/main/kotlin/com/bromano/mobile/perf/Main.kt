@@ -1,6 +1,7 @@
 package com.bromano.mobile.perf
 
 import com.bromano.mobile.perf.commands.PruneCommand
+import com.bromano.mobile.perf.commands.StartupCommand
 import com.bromano.mobile.perf.commands.android.AndroidCollectCommand
 import com.bromano.mobile.perf.commands.android.AndroidCommand
 import com.bromano.mobile.perf.commands.android.AndroidStartCommand
@@ -84,6 +85,7 @@ fun createRootCommand(
     faultEngine: FaultEngine = BundledFaultEngine(),
 ) = MobilePerfCommand()
     .subcommands(
+        StartupCommand(shell, config, profilerExecutor, profileOpener, faultEngine),
         AnalyzeCommand(),
         PruneCommand(),
         FaultsCommand().subcommands(

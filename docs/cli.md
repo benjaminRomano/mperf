@@ -9,11 +9,43 @@
 
 | Name | Description |
 |---|---|
+| startup | Record repeated launches or profiling sessions and keep the artifacts together |
 | analyze | Summarize saved launches or compare two builds offline |
 | prune | Preview expired startup sessions. Only --apply removes files. |
 | faults | Analyze startup page-fault patterns on Android or iOS |
 | ios |  |
 | android |  |
+
+## startup
+**Options**
+
+| Name(s) | Metavar | Description |
+|---|---|---|
+| --platform | (android\|ios) | Target platform |
+| --preset | (startup\|cpu\|memory\|io) | Recording type |
+| --runs | int | Number of recordings |
+| --retain-days | int | Clean up older managed sessions under the default directory |
+| --out, -o | path | New session directory |
+| --device, -d | text | Device serial or simulator UDID |
+| --package, -p | text | Android package |
+| --bundle, -b | text | iOS bundle identifier |
+| --cpu-samples, --no-cpu-samples |  | Include CPU stacks in startup and I/O recordings by default |
+| --activity | text | Android launch activity |
+| --compilation | (speed-profile\|as-is) | Android compilation mode |
+| --settle-ms | text | Android recording time after display in milliseconds |
+| --max-resident-pages | text | Android resident page limit before launch |
+| --reclaim-mapped-apks |  | Request eviction of shared read-only APK mappings |
+| --mapping | text | R8 or ProGuard mapping |
+| --native-symbols | text | Unstripped Android ELF or directory. Repeat as needed |
+| --instrumentation, -i | text | Android Macrobenchmark runner |
+| --test, -t | text | Android Macrobenchmark test |
+| --timing |  | Run a separate unprofiled Macrobenchmark before profiling |
+| --app | text | iOS .app to install for startup or I/O capture |
+| --dsym | text | iOS symbol bundle or DWARF file. Repeat as needed |
+| --cache-policy | text | iOS startup cache policy |
+| --settle-seconds | text | iOS startup window in seconds |
+| --time-limit | text | iOS recording duration in seconds |
+| --help, -h |  | Show this message and exit |
 
 ## analyze
 **Options**
