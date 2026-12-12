@@ -17,6 +17,7 @@ function renderLayout(run, inspect) {
     `<div><b>${fmt(value)}</b><span>${label}</span></div>`;
   let file,
     pair,
+    matches,
     codeOnly = false,
     limit;
 
@@ -42,16 +43,15 @@ function renderLayout(run, inspect) {
 
   function listFiles() {
     const query = $("layoutSearch").value.toLowerCase().trim();
+    const match = (p) =>
+      [...p.exact, ...p.neighbors, ...p.sections, ...p.evidence].find((name) =>
+        name.toLowerCase().includes(query),
+      );
+    const matchesPath = (f) => !query || f.source.toLowerCase().includes(query);
     const options = files.filter(
       (f) =>
         ($("layoutScope").value === "all" || f.app) &&
-        (!query ||
-          f.source.toLowerCase().includes(query) ||
-          f.pages.some((p) =>
-            [...p.exact, ...p.neighbors, ...p.sections, ...p.evidence].some(
-              (name) => name.toLowerCase().includes(query),
-            ),
-          )),
+        (matchesPath(f) || f.pages.some(match)),
     );
     const list = $("layoutFiles");
     list.innerHTML =
@@ -70,6 +70,13 @@ function renderLayout(run, inspect) {
           String(button === list.children[index]),
         );
       file = options[index];
+      matches = new Map();
+      if (file && !matchesPath(file)) {
+        for (const p of file.pages) {
+          const name = match(p);
+          if (name) matches.set(p, name);
+        }
+      }
       pair = 0;
       codeOnly = false;
       limit = 50;
@@ -133,8 +140,8 @@ function renderLayout(run, inspect) {
         ${metric(file.major, majorLabel)}</div>
       ${map()}<p class="io-hint">${hint}</p>
       <section id="layoutPairs"></section>
-      <div class="touch-heading"><h3>First touches</h3>
-        <label><input type="checkbox" id="codeOnly" ${file.code.length ? "" : "disabled"}> Pages with code</label>
+      <div class="touch-heading"><h3>First touches${matches.size ? " · " + pages(matches.size) + " matching" : ""}</h3>
+        <label ${matches.size ? "hidden" : ""}><input type="checkbox" id="codeOnly" ${file.code.length ? "" : "disabled"}> Pages with code</label>
       </div>
       <div id="touches"></div>`;
     $("codeOnly").onchange = () => {
@@ -142,7 +149,8 @@ function renderLayout(run, inspect) {
       limit = 50;
       drawPages();
     };
-    drawPairs();
+    $("layoutPairs").hidden = matches.size > 0;
+    if (!matches.size) drawPairs();
     drawPages();
   }
 
@@ -185,14 +193,13 @@ function renderLayout(run, inspect) {
       <p>First touched <b>${ms(elapsed)} apart</b>, separated by <b>${size(distance * run.pageSize)}</b> in this file.</p>
       <div class="pair">${endpoint(from)}${endpoint(to)}</div>
       <p class="io-hint">Successive first touches across separate code ranges, shortest interval first. Check the names against a CPU profile before changing layout. A page can contain code that never ran.</p>`;
-    $("prevPair").onclick = () => {
-      pair--;
-      drawPairs();
-    };
-    $("nextPair").onclick = () => {
-      pair++;
-      drawPairs();
-    };
+    for (const id of ["prevPair", "nextPair"]) {
+      $(id).onclick = () => {
+        pair += id === "nextPair" ? 1 : -1;
+        drawPairs();
+        ($(id).disabled ? host.querySelector("button:enabled") : $(id)).focus();
+      };
+    }
     for (const button of host.querySelectorAll("[data-touch]"))
       button.onclick = () => {
         const rows = codeOnly ? file.code : file.pages;
@@ -208,7 +215,11 @@ function renderLayout(run, inspect) {
   }
 
   function drawPages() {
-    const rows = codeOnly ? file.code : file.pages;
+    const rows = matches.size
+      ? [...matches.keys()]
+      : codeOnly
+        ? file.code
+        : file.pages;
     const host = $("touches");
     const names = (label, items) =>
       items.length
@@ -221,6 +232,7 @@ function renderLayout(run, inspect) {
         .map((p, i) => {
           const e = p.first;
           const label =
+            matches.get(p) ||
             e.code?.join(", ") ||
             [e.detail?.dex, e.section || e.segment]
               .filter(Boolean)
