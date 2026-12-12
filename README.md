@@ -335,6 +335,8 @@ and caches the pinned Perfetto Trace Processor on first use, then checks for cal
 app process before opening or uploading the trace. An empty profile returns a nonzero exit and keeps
 the trace. A cold start can miss stacks if the profiler sees the process before it takes the app name.
 Use a warm benchmark or start the app before ad hoc recording for more reliable CPU samples.
+The same check warns if Perfetto reports lost CPU profiling records across the device. The loss count
+cannot be assigned to a particular app. A successful check confirms some stacks were captured.
 
 ### One-shot Macrobenchmark with a heap dump
 
