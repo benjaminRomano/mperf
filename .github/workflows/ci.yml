@@ -143,6 +143,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Prepare the Android emulator package
+        run: |
+          if ! sdkmanager --install emulator; then
+            echo "::warning::Emulator download failed, retrying once before starting the device."
+            sdkmanager --install emulator
+          fi
+
       - name: Test Android capture, sampling and heap dumps
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
