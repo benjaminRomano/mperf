@@ -38,6 +38,12 @@ class AndroidCaptureContextTest {
         assertEquals(true, AndroidDwarf.recordingHealth("Samples recorded: 3. Samples lost: 0.", 0)["integrity_passed"])
     }
 
+    @Test fun `DWARF uses the same ring capacity on 4 KiB and 16 KiB kernels unless pages are explicit`() {
+        assertEquals(16384, AndroidDwarf.buffers(4096, null, 256).kernelPages)
+        assertEquals(4096, AndroidDwarf.buffers(16384, null, 256).kernelPages)
+        assertEquals(AndroidDwarf.Buffers(4096, 128), AndroidDwarf.buffers(4096, 4096, 128))
+    }
+
     @Test fun `buffer tuning preserves exact capture settings and validates bounded sizes`() {
         val command = AndroidDwarf.Buffers(8192, 512).command()
         listOf("-m 8192", "--user-buffer-size 512M", "-c 1", "--no-cut-samples", "--no-callchain-joiner", "--clockid boottime").forEach {

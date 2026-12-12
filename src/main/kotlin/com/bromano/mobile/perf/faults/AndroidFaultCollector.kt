@@ -53,6 +53,7 @@ internal class AndroidFaultCollector(
                 .trim()
                 .toInt()
         validateKernelPageSize(pageSize, adb.rootShell("cat /proc/self/smaps").stdout)
+        val dwarfBuffers = AndroidDwarf.buffers(pageSize, request.dwarfKernelPages, request.dwarfUserBufferMb)
         val apkPaths = adb.packagePaths(packageName)
         capturePageSize = pageSize
         val activity = request.activity?.let { if ("/" in it) it else "$packageName/$it" } ?: adb.resolveActivity(packageName)
@@ -78,7 +79,7 @@ internal class AndroidFaultCollector(
                 "capture_native_callchains" to request.nativeStacks,
                 "simpleperf_status" to if (request.dwarfStacks) "requested" else "disabled",
                 "simpleperf_buffer_config" to
-                    mapOf("kernel_pages_per_cpu" to request.dwarfKernelPages, "user_mb" to request.dwarfUserBufferMb),
+                    mapOf("kernel_pages_per_cpu" to dwarfBuffers.kernelPages, "user_mb" to dwarfBuffers.userMb),
                 "cache_procedure" to "force-stop-wait+stable-target-set+sync+drop_caches+fadvise+mincore-v3",
                 "cache_max_resident_pages" to request.maxResidentPages,
                 "reboot_before_collect" to request.rebootBeforeCollect,
@@ -154,13 +155,12 @@ internal class AndroidFaultCollector(
         var primaryFailure: Throwable? = null
         try {
             perfetto = startPerfetto(adb, remoteTrace, traceConfig)
+            // Linux can reuse the first software event's dynamic sample size for subsequent
+            // listeners. Register native faults last so they do not inherit the DWARF stack payload.
+            if (request.dwarfStacks) dwarf = AndroidDwarf.start(adb, dwarfBuffers)
             collector = startCollector(adb, request.nativeStacks)
             metadata["collector_start_ns"] = collector.startNs
             metadata["collector_online_cpus"] = collector.onlineCpus
-            if (request.dwarfStacks) {
-                dwarf =
-                    AndroidDwarf.start(adb, AndroidDwarf.Buffers(request.dwarfKernelPages, request.dwarfUserBufferMb))
-            }
             require(collector.onlineCpus == metadata["online_cpus_sysfs"]) {
                 "CPU topology changed while starting collector: sysfs=${metadata["online_cpus_sysfs"]}, collector=${collector.onlineCpus}"
             }

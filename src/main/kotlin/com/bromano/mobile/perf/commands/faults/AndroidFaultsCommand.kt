@@ -51,7 +51,6 @@ class AndroidFaultsCommand(
     ).flag(default = false)
     private val dwarfKernelPages by option("--dwarf-kernel-pages", help = "Simpleperf ring-buffer pages per CPU (power of two)")
         .int()
-        .default(4096)
         .validate { require(it in 64..16384 && it and (it - 1) == 0) { "must be a power of two between 64 and 16384" } }
     private val dwarfUserBufferMb by option(
         "--dwarf-user-buffer-mb",
