@@ -8,8 +8,30 @@ internal class R8Mapping(
     path: Path,
     private val packageName: String,
 ) {
-    private val classes = mutableMapOf<String, String>()
-    private val members = mutableMapOf<String, String>()
+    private data class Original(
+        val label: String,
+        val profile: String,
+    )
+
+    class Match(
+        val names: R8Mapping?,
+        private val verified: Boolean = false,
+    ) {
+        // Missing field means no mapping was requested. An empty string vetoes exporting a runtime name.
+        fun sourceProfile(profile: String): String =
+            if (verified) {
+                names
+                    ?.members
+                    ?.get(profile)
+                    ?.profile
+                    .orEmpty()
+            } else {
+                ""
+            }
+    }
+
+    private val classes = mutableMapOf<String, String?>()
+    private val members = mutableMapOf<String, Original?>()
     private var mapId: String? = null
 
     init {
@@ -27,10 +49,14 @@ internal class R8Mapping(
         }
         require(renamed.isNotEmpty()) { "No class mappings in $path" }
 
-        fun descriptor(type: String): String {
+        fun descriptor(
+            type: String,
+            runtime: Boolean,
+        ): String {
             val base = type.substringBefore('[')
             val dimensions = (type.length - base.length) / 2
-            return "[".repeat(dimensions) + (primitives[base] ?: "L${(renamed[base] ?: base).replace('.', '/')};")
+            val name = if (runtime) renamed[base] ?: base else base
+            return "[".repeat(dimensions) + (primitives[base] ?: "L${name.replace('.', '/')};")
         }
 
         var owner = ""
@@ -41,9 +67,13 @@ internal class R8Mapping(
             pending = null
             val (returns, method, args, name) = match.destructured
             if ('.' in method) return
-            val parameters = args.split(',').filter(String::isNotBlank).joinToString("") { descriptor(it.trim()) }
-            val signature = residual ?: "($parameters)${descriptor(returns)}"
-            members.record("${descriptor(owner)}->$name$signature", "$owner.$method($args)")
+            val parameters = args.split(',').filter(String::isNotBlank)
+
+            fun prototype(runtime: Boolean) =
+                parameters.joinToString("", "(", ")${descriptor(returns, runtime)}") { descriptor(it.trim(), runtime) }
+            val source = "${descriptor(owner, false)}->$method${prototype(false)}"
+            val packaged = "${descriptor(owner, true)}->$name${residual ?: prototype(true)}"
+            members.record(packaged, Original("$owner.$method($args)", source))
         }
         Files.newBufferedReader(path).useLines { lines ->
             for (line in lines) {
@@ -64,24 +94,23 @@ internal class R8Mapping(
         }
     }
 
-    private fun MutableMap<String, String>.record(
+    private fun <T> MutableMap<String, T?>.record(
         key: String,
-        value: String,
+        value: T,
     ) {
-        val previous = put(key, value)
-        if (previous != null && previous != value) put(key, "")
+        this[key] = if (containsKey(key) && this[key] != value) null else value
     }
 
-    fun owner(name: String): String = classes[name]?.takeIf(String::isNotEmpty) ?: name
+    fun owner(name: String): String = classes[name] ?: name
 
-    fun method(profile: String): String? = members[profile]?.takeIf(String::isNotEmpty)
+    fun method(profile: String): String? = members[profile]?.label
 
     fun forDex(
         remote: String,
         data: ByteArray,
         warnings: MutableList<String>,
-    ): R8Mapping? {
-        if (!androidAppOwned(remote, packageName)) return null
+    ): Match {
+        if (!androidAppOwned(remote, packageName)) return Match(null)
         val ids = mutableSetOf<String>()
         for (i in 0 until data.size - 5) {
             if (data[i] != 126.toByte() || String(data, i, 5, Charsets.US_ASCII) != "~~R8{") continue
@@ -89,13 +118,13 @@ internal class R8Mapping(
             markerId.find(marker)?.let { ids += it.groupValues[1] }
         }
         if (mapId != null && ids.isNotEmpty()) {
-            if (ids.singleOrNull() == mapId) return this
+            if (ids.singleOrNull() == mapId) return Match(this, verified = true)
             warnings += "Ignored R8 mapping for $remote because the DEX map ID differs."
-            return null
+            return Match(null)
         }
         val warning = "R8 map ID unavailable for $remote. Names use the supplied mapping and exact descriptors."
         if (warning !in warnings) warnings += warning
-        return this
+        return Match(this)
     }
 
     private companion object {
