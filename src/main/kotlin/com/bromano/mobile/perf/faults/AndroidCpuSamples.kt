@@ -1,0 +1,72 @@
+package com.bromano.mobile.perf.faults
+
+import com.bromano.mobile.perf.profilers.perfetto.cpuDataSource
+import com.bromano.mobile.perf.utils.Logger
+import com.google.protobuf.TextFormat
+import perfetto.protos.traceConfig
+
+internal object AndroidCpuSamples {
+    fun config(packageName: String): String =
+        "\n" + TextFormat.printer().printToString(traceConfig { dataSources += cpuDataSource(packageName, coldCache = true) })
+
+    fun export(
+        metadata: MutableMap<String, Any?>,
+        pid: Long,
+        startup: AndroidFaultProcessor.Startup,
+        lost: Long,
+        query: (String) -> List<Map<String, String>>,
+    ) {
+        val warnings = mutableListOf<String>()
+        metadata["cpu_lost_records"] = lost
+        if (lost > 0) warnings += "Perfetto lost $lost CPU profiling records device-wide. Loss per process is unknown."
+        val samples =
+            try {
+                query(sql(pid, startup)).map { row ->
+                    mapOf(
+                        "name" to row.getValue("symbol"),
+                        "count" to row.getValue("hits").toInt(),
+                        "firstMs" to (row.getValue("first_ns").toLong() - startup.start) / 1e6,
+                        "file" to row["file"]?.takeIf { it.isNotBlank() },
+                    )
+                }
+            } catch (failure: Exception) {
+                if (failure is InterruptedException) throw failure
+                warnings += "Could not read startup CPU samples. ${failure.message}"
+                emptyList()
+            }
+        if (samples.isEmpty()) warnings += "No named CPU stacks for the startup process and window. Sampling requires Android 13+."
+        warnings.forEach { Logger.warning(it) }
+        metadata["cpu_samples"] = samples
+        metadata["warnings"] = ((metadata["warnings"] as? List<*>).orEmpty() + warnings).distinct()
+    }
+
+    // Count a method once per sample even when recursion puts it on the stack more than once.
+    private fun sql(
+        pid: Long,
+        startup: AndroidFaultProcessor.Startup,
+    ): String =
+        """
+        INCLUDE PERFETTO MODULE android.startup.startups;
+        WITH RECURSIVE stack(sample, ts, site, level) AS (
+          SELECT s.id, s.ts, s.callsite_id, 0
+          FROM perf_sample s
+          JOIN thread USING (utid) JOIN process p USING (upid)
+          JOIN android_startup_processes sp USING (upid)
+          WHERE p.pid = $pid AND sp.startup_id = ${startup.id}
+            AND s.ts >= ${startup.start} AND s.ts < ${startup.end} AND s.callsite_id IS NOT NULL
+          UNION ALL
+          SELECT stack.sample, stack.ts, c.parent_id, stack.level + 1
+          FROM stack JOIN stack_profile_callsite c ON c.id = stack.site
+          WHERE stack.level < 63 AND c.parent_id IS NOT NULL
+        ), frames AS (
+          SELECT stack.sample, stack.ts, COALESCE(NULLIF(f.deobfuscated_name, ''), f.name) AS symbol,
+                 CASE WHEN m.name GLOB '*.so' THEN m.name ELSE '' END AS file
+          FROM stack JOIN stack_profile_callsite c ON c.id = stack.site
+          JOIN stack_profile_frame f ON f.id = c.frame_id
+          LEFT JOIN stack_profile_mapping m ON m.id = f.mapping
+        )
+        SELECT symbol, file, count(DISTINCT sample) AS hits, min(ts) AS first_ns
+        FROM frames WHERE symbol NOT IN ('', '[unknown]', '??') AND symbol NOT GLOB '0x*'
+        GROUP BY symbol, file ORDER BY hits DESC, first_ns, symbol, file LIMIT 2000;
+        """.trimIndent()
+}

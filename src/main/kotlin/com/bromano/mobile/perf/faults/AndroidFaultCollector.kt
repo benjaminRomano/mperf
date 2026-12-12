@@ -58,6 +58,9 @@ internal class AndroidFaultCollector(
         capturePageSize = pageSize
         val activity = request.activity?.let { if ("/" in it) it else "$packageName/$it" } ?: adb.resolveActivity(packageName)
         val build = buildCollector(adb, request.output, abi, sdk)
+        val baseTraceConfig =
+            Files.readString(engineRoot.resolve("android/ftrace.config")) +
+                if (request.cpuSamples && sdk >= 33) AndroidCpuSamples.config(packageName) else ""
         val metadata =
             mutableMapOf<String, Any?>(
                 "schema_version" to 5,
@@ -92,7 +95,8 @@ internal class AndroidFaultCollector(
                         .stdout
                         .substringBefore(' ')
                         .toDouble(),
-                "trace_config_sha256" to sha256(engineRoot.resolve("android/ftrace.config")),
+                "cpu_sampling" to request.cpuSamples,
+                "trace_config_sha256" to sha256(baseTraceConfig.toByteArray()),
                 "capture_status" to "preparing",
                 "warnings" to mutableListOf<String>(),
             )
@@ -100,7 +104,6 @@ internal class AndroidFaultCollector(
         captureWarnings = warnings(metadata)
         Json.write(request.output.resolve("capture_metadata.json"), metadata)
 
-        val baseTraceConfig = Files.readString(engineRoot.resolve("android/ftrace.config"))
         val traceConfig = if (request.ioEvidence) AndroidIo.prepare(adb, request.output, metadata, baseTraceConfig) else baseTraceConfig
         adb.shell("am force-stop ${quote(packageName)}")
         waitStopped(adb, packageName)
