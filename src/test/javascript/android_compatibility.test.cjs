@@ -85,20 +85,27 @@ test("mismatched API, page size, and device type fail before installing", () => 
   }
 });
 
-test("physical mode requires real hardware and existing root or su access", () => {
-  for (const overrides of [
-    { TEST_EMULATOR: "1" },
-    { TEST_EMULATOR: "0", TEST_UID: "2000", TEST_SU_UID: "2000" },
-  ]) {
-    const result = runFixture(["fixture-device", "35", "4096", "physical"], overrides);
-    assert.notEqual(result.status, 0);
-    assert.equal(result.calls, "");
-  }
-  const result = runFixture(["fixture-device", "35", "4096", "physical"], {
-    TEST_EMULATOR: "0", TEST_UID: "2000", TEST_SU_UID: "0",
-  });
+test("physical profiling accepts a stock device and refuses an emulator", () => {
+  const args = ["fixture-device", "35", "4096", "physical", "profilers"];
+  const emulator = runFixture(args);
+  assert.notEqual(emulator.status, 0);
+  assert.equal(emulator.calls, "");
+  const result = runFixture(args, { TEST_EMULATOR: "0", TEST_UID: "2000", TEST_SU_UID: "2000" });
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.match(result.calls, /fixture-install/);
+  assert.match(result.calls, /AndroidProfilerIntegrationTest/);
+  assert.doesNotMatch(result.calls, /AndroidFaultCaptureIntegrationTest/);
+});
+
+test("physical fault suites require preconfigured root access", () => {
+  for (const suite of ["faults", "compatibility"]) {
+    const args = ["fixture-device", "35", "4096", "physical", suite];
+    const stock = runFixture(args, { TEST_EMULATOR: "0", TEST_UID: "2000", TEST_SU_UID: "2000" });
+    assert.notEqual(stock.status, 0);
+    assert.equal(stock.calls, "");
+    const rooted = runFixture(args, { TEST_EMULATOR: "0", TEST_UID: "2000", TEST_SU_UID: "0" });
+    assert.equal(rooted.status, 0, rooted.stderr + rooted.stdout);
+    assert.match(rooted.calls, /AndroidFaultCaptureIntegrationTest/);
+  }
 });
 
 test("invalid explicit selectors are rejected and Gradle failures are preserved", () => {

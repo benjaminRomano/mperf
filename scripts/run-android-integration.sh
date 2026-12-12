@@ -61,7 +61,11 @@ if [[ "$expected_page_size" == 16384 && "$actual_abi" != arm64-v8a ]]; then
 fi
 if [[ "$mode" == physical ]]; then
   [[ "$is_emulator" != 1 ]] || { echo "Physical-device run requires real hardware" >&2; exit 1; }
-  # Do not root/reboot a device or change its page-size configuration automatically.
+else
+  [[ "$is_emulator" == 1 ]] || { echo "Emulator run refuses physical hardware" >&2; exit 1; }
+fi
+if [[ "$mode" == physical && "$MPERF_TEST_FAULTS" == true ]]; then
+  # Only fault capture needs preconfigured root access on physical devices.
   uid="$(adb -s "$device" shell id -u | tr -d '\r')"
   if [[ "$uid" != 0 ]]; then
     uid="$(adb -s "$device" shell "su 0 sh -c 'id -u'" 2>/dev/null | tr -d '\r')" || uid=""
@@ -70,8 +74,6 @@ if [[ "$mode" == physical ]]; then
     uid="$(adb -s "$device" shell "su -c 'id -u'" 2>/dev/null | tr -d '\r')" || uid=""
   fi
   [[ "$uid" == 0 ]] || { echo "Preconfigured root access is required" >&2; exit 1; }
-else
-  [[ "$is_emulator" == 1 ]] || { echo "Emulator run refuses physical hardware" >&2; exit 1; }
 fi
 
 integration-fixtures/android/install.sh "$device" 2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture-run.log"
