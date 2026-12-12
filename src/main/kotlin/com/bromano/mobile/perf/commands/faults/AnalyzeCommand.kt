@@ -1,0 +1,72 @@
+package com.bromano.mobile.perf.commands.faults
+
+import com.bromano.mobile.perf.faults.Json
+import com.bromano.mobile.perf.faults.analyzeStartup
+import com.bromano.mobile.perf.faults.loadLaunches
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.path
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
+
+internal class AnalyzeCommand : CliktCommand("analyze") {
+    override fun help(context: Context) = "Summarize saved launches or compare two builds offline"
+
+    private val captures by argument(help = "Baseline capture.json files, fault directories or repeated launch directories")
+        .path(mustExist = true)
+        .multiple(required = true)
+    private val compare by option("--compare", help = "Candidate capture or group. Repeat to add launches")
+        .path(mustExist = true)
+        .multiple()
+    private val allow by option("--allow-incomparable", help = "Show differences in capture settings for exploratory comparisons").flag()
+    private val timings by option("--timings", help = "Independent startup measurements as a JSON array in milliseconds")
+        .path(mustExist = true, canBeDir = false)
+    private val comparisonTimings by option("--compare-timings", help = "Independent candidate startup measurements in milliseconds")
+        .path(mustExist = true, canBeDir = false)
+    private val output by option("-o", "--out", help = "New directory for the analysis").path(canBeFile = false)
+
+    override fun run() {
+        if (comparisonTimings != null && compare.isEmpty()) throw UsageError("--compare-timings needs --compare")
+        val result =
+            try {
+                analyzeStartup(
+                    captures.flatMap(::loadLaunches),
+                    compare.flatMap(::loadLaunches),
+                    allow,
+                    readTimings(timings),
+                    readTimings(comparisonTimings),
+                )
+            } catch (e: Exception) {
+                throw UsageError(e.message ?: "Cannot read startup capture")
+            }
+        val dir = (output ?: defaultFaultOutput("analysis")).absoluteNormalized()
+        if (Files.exists(dir)) throw UsageError("Choose a new directory for the analysis: $dir")
+        Files.createDirectories(dir.parent)
+        Files.createDirectory(dir)
+        Json.write(dir.resolve("analysis.json"), result)
+        echo("${result.target} · ${result.baseline.ids.size} baseline and ${result.candidate?.ids?.size ?: 0} candidate launches")
+        for ((key, value) in result.baseline.metrics) {
+            val change = result.medianChanges[key]?.let { ", change %+.3f".format(Locale.ROOT, it) }.orEmpty()
+            echo("$key median %.3f$change".format(Locale.ROOT, value.median))
+        }
+        result.warnings.forEach { echo("Warning: $it", err = true) }
+        echo("Startup analysis: $dir")
+    }
+}
+
+internal fun readTimings(path: Path?): List<Double> {
+    if (path == null) return emptyList()
+    val values = Json.mapper.readTree(path.toFile())
+    require(values.isArray && !values.isEmpty) { "Expected a non-empty array of startup measurements in milliseconds" }
+    return values.map {
+        require(it.isNumber && it.asDouble().isFinite() && it.asDouble() > 0) { "Invalid startup measurement" }
+        it.asDouble()
+    }
+}
