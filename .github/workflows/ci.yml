@@ -145,6 +145,7 @@ jobs:
 
       - name: Prepare the Android emulator package
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           if ! sdkmanager --install emulator; then
             echo "::warning::Emulator download failed, retrying once before starting the device."
             sdkmanager --install emulator
