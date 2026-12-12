@@ -20,6 +20,7 @@ class AndroidCollectCommandTest {
     @TempDir
     lateinit var directory: Path
 
+    private val timingReport = """{"benchmarks":[{"metrics":{"timeToInitialDisplayMs":{"median":123.0}}}]}"""
     private val shell =
         object : FakeShell() {
             override fun selectChoice(
@@ -31,6 +32,10 @@ class AndroidCollectCommandTest {
             runArgumentsHandler = { args, _, _ ->
                 val result =
                     when {
+                        "pull" in args && args[4].endsWith(".json") -> {
+                            Files.writeString(Path.of(args.last()), timingReport)
+                            ""
+                        }
                         "pull" in args -> {
                             Files.write(Path.of(args.last()), byteArrayOf(10, 0))
                             ""
@@ -40,7 +45,14 @@ class AndroidCollectCommandTest {
                                 "INSTRUMENTATION_STATUS: class=$it\nINSTRUMENTATION_STATUS: test=startup"
                             }
                         "am instrument" in args.last() -> "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
+                        args.last().startsWith("ls ") &&
+                            runArgumentsCalls.any {
+                                "profiling.mode None" in it.last() &&
+                                    "dryRunMode" !in it.last() &&
+                                    "additionalTestOutputDir " + args.last().removePrefix("ls -1 ") in it.last()
+                            } -> "fixture-benchmarkData.json\nfirst.perfetto-trace\nsecond.perfetto-trace"
                         args.last().startsWith("ls ") -> "capture.perfetto-trace"
+                        args.last().startsWith("stat ") && args.last().contains(".json") -> timingReport.length.toString()
                         args.last().startsWith("stat ") -> "2"
                         else -> ""
                     }
@@ -88,6 +100,23 @@ class AndroidCollectCommandTest {
                 .startsWith("rm -rf '/storage/emulated/0/Android/media/benchmark/mperf-"),
         )
         assertEquals(2, Files.size(output))
+    }
+
+    @Test
+    fun `timing keeps every unprofiled iteration and report separate from the diagnostic`() {
+        collect("Example#startup", "--timing")
+        val calls = shell.runArgumentsCalls.map { it.last() }.filter { "am instrument" in it }
+        assertEquals(2, calls.size)
+        assertContains(calls.first(), "profiling.mode None")
+        assertTrue("dryRunMode" !in calls.first() && "sampleFrequency" !in calls.first())
+        assertContains(calls.last(), "profiling.mode StackSampling")
+        val timing = directory.resolve("my capture.timing")
+        assertEquals(timingReport, Files.readString(timing.resolve("fixture-benchmarkData.json")))
+        for (name in listOf("first", "second")) assertEquals(2, Files.size(timing.resolve("$name.perfetto-trace")))
+        assertEquals(2, Files.size(output))
+        shell.runArgumentsCalls.clear()
+        assertFailsWith<PrintMessage> { collect("Example#startup", "--timing") }
+        assertTrue(shell.runArgumentsCalls.isEmpty())
     }
 
     @Test

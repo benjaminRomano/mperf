@@ -37,6 +37,10 @@ class AndroidCollectCommand(
     private val test by option("-t", "--test", help = "Performance test to run")
     private val viewer by option("--ui", help = "Profile viewer to open trace in").enum<ProfileViewer>(ignoreCase = true)
     private val requireSamples by requireSamplesOption()
+    private val timing by option(
+        "--timing",
+        help = "First run the benchmark without profiling and save its metrics and iteration traces in a separate .timing directory",
+    ).flag()
     private val heapDump by option("--heap-dump", help = "Save a local .hprof from the new target process (pauses the app)").flag()
     private val sampleStacks by option("--sampling", help = "Request CPU stack samples on API 33+")
         .flag("--no-sampling", default = true)
@@ -65,7 +69,7 @@ class AndroidCollectCommand(
             }
         val traceFormat = if (format == ProfilerFormat.METHOD) format else ProfilerFormat.PERFETTO
         val destination = output ?: defaultAndroidOutput(traceFormat)
-        BenchmarkInstrumentation(adb).collect(component, selected, format, sampleStacks, destination, target.takeIf { heapDump })
+        BenchmarkInstrumentation(adb, component, selected).collect(format, sampleStacks, destination, target.takeIf { heapDump }, timing)
         if (traceFormat == ProfilerFormat.PERFETTO) {
             verifyTargetSamples(destination, target, requireSamples, sampleStacks && adb.sdkVersion >= 33)
         }
