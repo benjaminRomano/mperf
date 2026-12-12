@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.SortedSet
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -21,6 +22,7 @@ internal object AndroidBinary {
         val end: Long,
         val name: String,
         val address: Long = 0,
+        val executable: Boolean = false,
     )
 
     data class Elf(
@@ -56,7 +58,10 @@ internal object AndroidBinary {
         }
     }
 
-    fun elf(data: ByteArray): Elf =
+    fun elf(
+        data: ByteArray,
+        onFunction: ((Region) -> Unit)? = null,
+    ): Elf =
         runCatching {
             if (data.size < 64 || !data.copyOfRange(0, 4).contentEquals(byteArrayOf(127, 69, 76, 70)) || data[5] != 1.toByte()) return Elf()
             val b = Bytes(data)
@@ -102,12 +107,23 @@ internal object AndroidBinary {
                 } else {
                     b.u32(at + index * 4)
                 }
+
+            fun name(
+                table: Long,
+                size: Long,
+                index: Long,
+            ): String? {
+                if (index >= size || table > data.size - size) return null
+                val start = (table + index).toInt()
+                val end = (start until (table + size).toInt()).firstOrNull { data[it] == 0.toByte() } ?: return null
+                return String(data, start, end - start, Charsets.UTF_8)
+            }
             val namesHeader = sh + namesIndex * shSize
             val namesAt = field(namesHeader, 4)
             val namesSize = field(namesHeader, 5)
             b.bounds(namesAt, namesSize)
             val sections =
-                (0 until shCount).mapNotNull { i ->
+                (0 until shCount).map { i ->
                     val at = sh + i * shSize
                     val nameIndex = field(at, 0)
                     val kind = field(at, 1)
@@ -118,19 +134,63 @@ internal object AndroidBinary {
                     if ((flags and 2) == 0L ||
                         kind == 8L ||
                         size == 0L ||
-                        offset > data.size.toLong() - size ||
-                        nameIndex >= namesSize
+                        offset > data.size.toLong() - size
                     ) {
-                        return@mapNotNull null
+                        return@map null
                     }
-                    val start = (namesAt + nameIndex).toInt()
-                    val stop = (start until (namesAt + namesSize).toInt()).firstOrNull { data[it] == 0.toByte() } ?: return@mapNotNull null
-                    Region(offset, offset + size, String(data, start, stop - start, Charsets.UTF_8), address)
+                    val label = name(namesAt, namesSize, nameIndex) ?: return@map null
+                    Region(offset, offset + size, label, address, flags and 4L != 0L)
                 }
-            Elf(segments, sections)
+            val elf = Elf(segments, sections.filterNotNull())
+            if (onFunction == null || b.u16(16) !in 2..3) return elf
+
+            // Symbol values in ET_EXEC and ET_DYN are virtual addresses. Only sized STT_FUNC
+            // records contained in their own executable section can identify stored instructions.
+            val arm = b.u16(18) == 40
+            val width = if (wide) 24L else 16L
+            for (i in sections.indices) {
+                val header = sh + i * shSize
+                val kind = field(header, 1)
+                if (kind != 2L && kind != 11L) continue // SHT_SYMTAB and SHT_DYNSYM
+                val entrySize = if (wide) b.u64(header + 56) else b.u32(header + 36)
+                val start = field(header, 4)
+                val size = field(header, 5)
+                val link = b.u32(header + if (wide) 40 else 24)
+                if (entrySize != width || link >= shCount || size % width != 0L || start > data.size - size) continue
+                val strings = sh + link * shSize
+                if (field(strings, 1) != 3L) continue
+                val names = field(strings, 4)
+                val length = field(strings, 5)
+                for (at in start until start + size step width) {
+                    val info = data[at.toInt() + if (wide) 4 else 12].toInt()
+                    if (info and 15 != 2) continue
+                    val index = b.u16(at + if (wide) 6 else 14)
+                    val section = sections.getOrNull(index)?.takeIf { it.executable } ?: continue
+                    val value = if (wide) b.u64(at + 8) else b.u32(at + 4)
+                    val bytes = if (wide) b.u64(at + 16) else b.u32(at + 8)
+                    val address = if (arm) value and -2L else value
+                    val delta = address - section.address
+                    if (bytes == 0L || delta < 0 || delta > section.end - section.start - bytes) continue
+                    val label = name(names, length, b.u32(at))?.takeIf { it.isNotBlank() } ?: continue
+                    val offset = section.start + delta
+                    onFunction(Region(offset, offset + bytes, label, address, executable = true))
+                }
+            }
+            elf
         }.getOrDefault(Elf())
 
-    fun dexMethods(data: ByteArray): List<Region> =
+    private data class Dex(
+        val methods: List<Region> = emptyList(),
+        val sections: List<Region> = emptyList(),
+        val references: Map<Long, String> = emptyMap(),
+    )
+
+    fun dexMethods(data: ByteArray): List<Region> = dex(data).methods
+
+    private fun dex(
+        data: ByteArray,
+        offsets: SortedSet<Long> = sortedSetOf(),
+    ): Dex =
         runCatching {
             require(
                 data.size >= 112 &&
@@ -227,12 +287,35 @@ internal object AndroidBinary {
                     require(chars.length.toLong() == length)
                     chars.toString()
                 }
+
+            fun type(index: Long): String {
+                require(index < typeCount)
+                val descriptor = string(b.u32(typesAt + index * 4))
+                return descriptor.removeSurrounding("L", ";").replace('/', '.')
+            }
+
+            fun member(at: Long): String = type(b.u16(at).toLong()) + "." + string(b.u32(at + 4))
+
+            // Resolve only the records touched by these faults. A referenced method may have no body here.
+            val references = mutableMapOf<Long, String>()
+            for (offset in offsets) {
+                val name =
+                    when (offset) {
+                        in typesAt until typesAt + 4 * typeCount -> type((offset - typesAt) / 4)
+                        in fieldsAt until fieldsAt + 8 * fieldCount -> member(fieldsAt + (offset - fieldsAt) / 8 * 8)
+                        in methodsAt until methodsAt + 8 * methodCount -> member(methodsAt + (offset - methodsAt) / 8 * 8)
+                        in classesAt until classesAt + 32 * classCount -> type(b.u32(classesAt + (offset - classesAt) / 32 * 32))
+                        else -> continue
+                    }
+                references[offset] = name
+            }
             val result = mutableListOf<Region>()
             for (i in 0 until classCount) {
                 val owner = b.u32(classesAt + i * 32)
                 require(owner < typeCount)
-                var cursor = b.u32(classesAt + i * 32 + 24)
-                if (cursor == 0L) continue
+                val classData = b.u32(classesAt + i * 32 + 24)
+                if (classData == 0L) continue
+                var cursor = classData
 
                 fun read(): Long {
                     val pair = uleb(cursor)
@@ -269,101 +352,161 @@ internal object AndroidBinary {
                         val end = instructions + 2 * b.u32(code + 12)
                         require(end <= dataEnd)
                         if (end > instructions) {
-                            result +=
-                                Region(
-                                    instructions,
-                                    end,
-                                    string(b.u32(typesAt + klass * 4)).removePrefix("L").removeSuffix(";").replace('/', '.') + "." +
-                                        string(name),
-                                )
+                            result += Region(instructions, end, member(at))
                         }
                     }
                 }
+                for (offset in offsets.subSet(classData, cursor)) references[offset] = type(owner)
             }
-            result.sortedBy(Region::start)
-        }.getOrDefault(emptyList())
+            Dex(result, dexSections(b, data.size.toLong()), references)
+        }.getOrDefault(Dex())
+
+    // The DEX map locates groups of items. Only a parsed instruction range identifies a method body.
+    private fun dexSections(
+        b: Bytes,
+        fileSize: Long,
+    ): List<Region> {
+        val at = b.u32(52)
+        if (at == 0L) return emptyList()
+        val count = b.u32(at)
+        require(count in 1..128 && at + 4 + count * 12 <= fileSize)
+        val entries = List(count.toInt()) { at + 4 + it * 12 }
+        return entries.mapIndexedNotNull { index, item ->
+            val start = b.u32(item + 8)
+            val end = entries.getOrNull(index + 1)?.let { b.u32(it + 8) } ?: fileSize
+            require(start < end && end <= fileSize)
+            val kind =
+                when (b.u16(item)) {
+                    0 -> "header"
+                    1 -> "string IDs"
+                    2 -> "type IDs"
+                    3 -> "prototypes"
+                    4 -> "field IDs"
+                    5 -> "method IDs"
+                    6 -> "class definitions"
+                    0x1000 -> "map"
+                    0x1001 -> "type lists"
+                    0x1002, 0x1003, 0x2004, 0x2006 -> "annotations"
+                    0x2000 -> "class data"
+                    0x2001 -> "code items"
+                    0x2002 -> "strings"
+                    0x2003 -> "debug info"
+                    0x2005 -> "encoded arrays"
+                    else -> return@mapIndexedNotNull null
+                }
+            Region(start, end, "DEX $kind")
+        }
+    }
 
     fun enrich(
         output: Path,
         artifacts: Map<String, Path>,
+        entries: Map<String, List<ArchiveEntry>>,
+        faults: List<Map<String, Any?>>,
         pageSize: Long,
     ): List<String> {
         val warnings = mutableListOf<String>()
         val oat = AndroidOat.load(output, artifacts, warnings)
-        val sections = mutableMapOf<String, List<Region>>()
-        val methods = mutableMapOf<String, MutableList<Region>>()
-        val dex = mutableMapOf<String, MutableList<Region>>()
-        artifacts.forEach { (remote, local) ->
+        val details = mutableListOf<Map<String, Any?>>()
+        // Reuse the verified VDEX ranges, ZIP directory and mapped events from processing.
+        // Release each binary's method index before reading the next binary.
+        for ((remote, rows) in faults.groupBy { it["file_name"] as? String }) {
+            if (remote == null) continue
+            val local = artifacts[remote] ?: continue
+            val offsets = rows.mapNotNullTo(sortedSetOf()) { it["offset"] as? Long }
+            if (offsets.isEmpty()) continue
+            val pages = offsets.mapTo(mutableSetOf()) { it / pageSize }
             val data = Files.readAllBytes(local)
-            val elf = elf(data)
-            if (elf.sections.isNotEmpty()) sections[remote] = elf.sections
-            val entries =
-                when {
-                    remote.endsWith(".apk") -> ZipLayout.read(local).filter { it.name.endsWith(".dex") && it.compression == "stored" }
-                    remote.endsWith(".vdex") -> {
-                        val apk = matchingApkForVdex(remote, artifacts.keys)?.let(artifacts::get)
-                        Vdex
-                            .read(local, apk?.let(ZipLayout::dexIdentities))
-                            ?.takeIf { it.identitiesVerified }
-                            ?.dexRanges
-                            .orEmpty()
+            val sections = mutableListOf<Region>()
+            val references = mutableMapOf<Long, String>()
+            val methods = mutableMapOf<Long, MutableList<Region>>()
+            val headers = mutableMapOf<Long, MutableList<Region>>()
+
+            fun index(
+                target: MutableMap<Long, MutableList<Region>>,
+                range: Region,
+            ) {
+                for (page in range.start / pageSize..(range.end - 1) / pageSize) {
+                    if (page in pages) target.getOrPut(page, ::mutableListOf).add(range)
+                }
+            }
+
+            val archive = entries[remote]
+            if (archive == null) {
+                // OAT code must come from the hash-bound device dump, never generic ELF symbols.
+                val art = remote.endsWith(".odex") || remote.endsWith(".oat")
+                val binary = if (art) elf(data) else elf(data) { index(methods, it) }
+                sections += binary.sections
+            } else {
+                for (entry in archive) {
+                    if (!entry.name.endsWith(".dex") && !entry.name.endsWith(".so")) continue
+                    if (entry.compression != "stored" && !entry.compression.endsWith("-standard")) continue
+                    if (entry.compressedSize != entry.uncompressedSize || entry.uncompressedSize !in 1..256 * 1024 * 1024L) continue
+                    if (entry.dataEnd > data.size ||
+                        pages.none { it in entry.dataOffset / pageSize..(entry.dataEnd - 1) / pageSize }
+                    ) {
+                        continue
                     }
-                    else -> emptyList()
+                    val base = entry.dataOffset
+
+                    fun Region.inArchive(label: String = name) = copy(start = start + base, end = end + base, name = label)
+                    if (entry.name.endsWith(".dex")) {
+                        val relative = offsets.subSet(base, entry.dataEnd).mapTo(sortedSetOf()) { it - base }
+                        val dex = dex(data.copyOfRange(base.toInt(), entry.dataEnd.toInt()), relative)
+                        for ((at, label) in dex.references) references[at + base] = "${entry.name}: $label"
+                        sections += dex.sections.map { it.inArchive() }
+                        for (method in dex.methods) {
+                            val range = method.inArchive("${entry.name}: ${method.name}")
+                            index(methods, range)
+                            index(headers, Region(range.start - 16, range.start, range.name))
+                        }
+                    } else if (entry.name.endsWith(".so")) {
+                        val library =
+                            elf(data.copyOfRange(base.toInt(), entry.dataEnd.toInt())) {
+                                index(methods, it.inArchive("${entry.name}: ${it.name}"))
+                            }
+                        sections += library.sections.map { it.inArchive("${entry.name} ${it.name}") }
+                    }
                 }
-            entries.forEach { entry ->
-                dex.getOrPut(remote, ::mutableListOf).add(Region(entry.dataOffset, entry.dataEnd, entry.name))
-                if (entry.uncompressedSize <= 256 * 1024 * 1024L && entry.dataEnd <= data.size) {
-                    methods.getOrPut(remote, ::mutableListOf).addAll(
-                        dexMethods(data.copyOfRange(entry.dataOffset.toInt(), entry.dataEnd.toInt())).map {
-                            Region(entry.dataOffset + it.start, entry.dataOffset + it.end, "${entry.name}: ${it.name}")
-                        },
-                    )
-                }
+            }
+
+            for (row in rows) {
+                val offset = row["offset"] as? Long ?: continue
+                val page = offset / pageSize
+                val start = page * pageSize
+                val section = sections.singleOrNull { offset in it.start until it.end }
+                val payload = (row["zip_entry_name"] as? String)?.takeIf { it.endsWith(".dex") }
+                val pageMethods = methods[page].orEmpty()
+                val exact = pageMethods.filter { offset in it.start until it.end }
+                val header = headers[page].orEmpty().filter { offset in it.start until it.end }
+                val compiledPage = AndroidOat.at(oat[remote].orEmpty(), start, start + pageSize)
+                val compiled = compiledPage.filter { offset in it.start until it.end }
+                val attribution =
+                    when {
+                        compiled.isNotEmpty() -> "ART compiled code"
+                        exact.any { it.executable } -> "ELF function"
+                        exact.isNotEmpty() -> "DEX instructions"
+                        header.isNotEmpty() -> "DEX code header · " + header.joinToString { it.name }
+                        offset in references -> "DEX metadata · " + references.getValue(offset)
+                        section?.executable == true -> "ELF executable section"
+                        else -> null
+                    }
+                if (section == null && attribution == null && pageMethods.isEmpty() && compiledPage.isEmpty()) continue
+                details +=
+                    buildMap {
+                        put("sequence", row["sequence"])
+                        put("section", section?.name.orEmpty())
+                        put("dex", compiled.map { it.dex }.distinct().singleOrNull() ?: payload.orEmpty())
+                        put("is_code", section?.executable == true || compiled.isNotEmpty() || exact.isNotEmpty())
+                        if (attribution != null) put("attribution", attribution)
+                        if (exact.isNotEmpty()) put("methods", exact.map(Region::name).distinct())
+                        put("page_methods", pageMethods.map(Region::name).distinct().sorted())
+                        put("aot_methods", compiled.map { "${it.dex} #${it.index}: ${it.name}" })
+                        put("aot_page_methods", compiledPage.map { "${it.dex} #${it.index}: ${it.name}" })
+                    }
             }
         }
-        val sortedMethods = methods.mapValues { (_, value) -> value.sortedBy(Region::start) }
-        val details =
-            Csv.read(output.resolve("all_faults.csv")).mapNotNull { row ->
-                val offset = row["offset"]?.toLongOrNull() ?: return@mapNotNull null
-                val remote = row["file_name"]
-                val section = sections[remote]?.find { offset in it.start until it.end }?.name.orEmpty()
-                val payload = dex[remote]?.find { offset in it.start until it.end }?.name.orEmpty()
-                val start = offset / pageSize * pageSize
-                val ranges = sortedMethods[remote].orEmpty()
-                var low = 0
-                var high = ranges.size
-                while (low < high) {
-                    val middle = (low + high) / 2
-                    if (ranges[middle].start < start) low = middle + 1 else high = middle
-                }
-                while (low > 0 && ranges[low - 1].end > start) low--
-                val labels =
-                    ranges
-                        .asSequence()
-                        .drop(low)
-                        .takeWhile {
-                            it.start < start + pageSize
-                        }.filter { it.end > start }
-                        .map(Region::name)
-                        .distinct()
-                        .sorted()
-                        .toList()
-                val compiled = AndroidOat.at(oat[remote].orEmpty(), offset, offset + 1)
-                val compiledPage = AndroidOat.at(oat[remote].orEmpty(), start, start + pageSize)
-                if (section.isBlank() && payload.isBlank() && labels.isEmpty() && compiled.isEmpty()) {
-                    null
-                } else {
-                    mapOf(
-                        "sequence" to row["sequence"]?.toLong(),
-                        "section" to section,
-                        "dex" to (compiled.map { it.dex }.distinct().singleOrNull() ?: payload),
-                        "page_methods" to labels,
-                        "aot_methods" to compiled.map { "${it.dex} #${it.index}: ${it.name}" },
-                        "aot_page_methods" to compiledPage.map { "${it.dex} #${it.index}: ${it.name}" },
-                    )
-                }
-            }
-        Json.write(output.resolve("fault_details.json"), details)
+        Json.write(output.resolve("fault_details.json"), details.sortedBy { it["sequence"] as Int })
         return warnings
     }
 

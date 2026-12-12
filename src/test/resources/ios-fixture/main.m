@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <os/signpost.h>
 
+extern uint64_t fixtureStartup(void);
+
 @interface MperfAppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -15,7 +17,7 @@
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         os_log_t log = os_log_create("com.bromano.mperf.integration.fixture", OS_LOG_CATEGORY_POINTS_OF_INTEREST);
-        volatile uint64_t checksum = 0;
+        volatile uint64_t checksum = fixtureStartup();
         while (true) {
             os_signpost_id_t signpost = os_signpost_id_generate(log);
             os_signpost_interval_begin(log, signpost, "mperf.fixture.workload");
