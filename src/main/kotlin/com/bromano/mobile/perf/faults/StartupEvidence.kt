@@ -97,6 +97,7 @@ internal class StartupEvidence(
                 phase: String,
             ) {
                 val key = FrameKey(if (platform == "ios") sample.file else sample.file?.substringAfterLast('/'), sample.name)
+                if (key in ambiguous) return
                 if (platform == "android" && key !in identities && !sample.name.startsWith(run.target + ".")) return
                 frames.getOrPut(phase to key) { mutableListOf() }.add(SampleHit(index + 1, sample.count, sample.firstMs))
             }

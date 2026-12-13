@@ -10,7 +10,6 @@ internal fun iosCpuSamples(
     pid: Long,
     firstNs: Long,
     durationMs: Double,
-    bundle: String,
     images: IosMachO.Resolver,
 ): List<Map<String, Any>> {
     val xml = InstrumentsParser.processXCTraceOutput(Files.readString(output.resolve("time-profile.xml")))
@@ -28,9 +27,7 @@ internal fun iosCpuSamples(
             sample.backtrace.mapNotNull { frame ->
                 val image = frame.image ?: return@mapNotNull null
                 val path = Path.of(image.path).normalize().toString()
-                val file = path.removePrefix("$bundle/")
-                val uuid = images.imageUuids[file] ?: return@mapNotNull null
-                if (!uuid.equals(image.uuid, true) || images.resolve(frame.address)["read_file"] != path) return@mapNotNull null
+                val file = images.sampleFile(frame.address, path, image.uuid, frame.name) ?: return@mapNotNull null
                 file to frame.name
             }
         for (key in names.distinct()) {

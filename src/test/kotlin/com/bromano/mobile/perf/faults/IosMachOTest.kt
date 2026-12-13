@@ -54,6 +54,30 @@ class IosMachOTest {
     }
 
     @Test
+    fun `sample names must be unambiguous in the whole image even on pages without faults`() {
+        val file = output.resolve("Example")
+        val binary = IosMachO.Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
+
+        fun resolver(secondStart: Long): IosMachO.Resolver {
+            val bytes = machoFixture()
+            val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            b.putInt(816, 2) // "launch" and "_launch" share one Instruments spelling.
+            b.put(821, 1) // __text
+            b.putLong(824, secondStart)
+            Files.write(file, bytes)
+            return IosMachO.Resolver(listOf(binary), 64, output.toString())
+        }
+
+        val duplicated = resolver(0x100000250)
+        assertNull(duplicated.sampleFile(0x200000214UL, binary.path, TEST_UUID, "launch"))
+        val aliased = resolver(0x100000210)
+        assertEquals("Example", aliased.sampleFile(0x200000214UL, binary.path, TEST_UUID, "launch"))
+        assertNull(aliased.sampleFile(0x200000214UL, binary.path, "wrong", "launch"))
+        assertNull(aliased.sampleFile(0x300000214UL, binary.path, TEST_UUID, "launch"))
+        assertNull(aliased.sampleFile(0x200000214UL, binary.path, TEST_UUID, "<unknown>"))
+    }
+
+    @Test
     fun `header and precise addresses distinguish functions from code sharing a page`() {
         val file = Files.write(output.resolve("Startup.dylib"), machoFixture())
         val binary = IosMachO.Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
