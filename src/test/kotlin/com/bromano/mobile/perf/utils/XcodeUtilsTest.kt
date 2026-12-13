@@ -149,60 +149,65 @@ class XcodeUtilsTest {
         simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
         simulatorShell.runCommandResponses["xcrun simctl spawn '$simulatorId' launchctl list"] =
             "123\t0\tUIKitApplication:com.example.app[abc]"
-        simulatorShell.startProcessHandler = { FakeShell.FakeProcess() }
-        simulatorShell.newProcessBuilderHandler = { _ ->
-            ProcessBuilder(listOf("bash", "-lc", "sleep 0.1"))
-        }
-        val simulatorUtils = XcodeUtils(simulatorId, simulatorShell, awaitStop = {})
+        val command = mutableListOf<String>()
+        val simulatorUtils =
+            XcodeUtils(simulatorId, simulatorShell, processStarter = {
+                command += it.command()
+                FakeShell.FakeProcess()
+            })
 
         simulatorUtils.record(
             template = "Allocations",
             instruments = listOf("Core Animation", "Time Profiler"),
             bundleIdentifier = "com.example.app",
             outputPath = "/tmp/output.trace",
+            timeLimit = "2s",
         )
 
-        val recordedCommand = simulatorShell.newProcessBuilderCommands.single()
-        assertFalse(recordedCommand.contains("'--all-processes'"))
-        assertTrue(recordedCommand.contains("'--template' 'Allocations'"))
-        assertTrue(recordedCommand.contains("'--instrument' 'Core Animation'"))
-        assertTrue(recordedCommand.contains("'--instrument' 'Time Profiler'"))
-        assertTrue(simulatorShell.startProcessCommands.single().startsWith("kill -INT"))
-        assertTrue(recordedCommand.contains("'--attach' '123'"))
-        assertTrue(recordedCommand.contains("'--device' '$simulatorId'"))
+        assertEquals(listOf("--attach", "123"), command.takeLast(2))
+        assertTrue(listOf("--device", simulatorId) in command.windowed(2))
+        assertTrue(listOf("--instrument", "Core Animation") in command.windowed(2))
+        assertTrue(listOf("--instrument", "Time Profiler") in command.windowed(2))
+        assertFalse("--all-processes" in command)
     }
 
     @Test
-    fun `record launches simulator app with simctl then records host processes`() {
-        val simulatorShell = FakeShell()
+    fun `Time Profiler targets the PID returned by simctl on the selected simulator`() {
         val simulatorId = "12345678-1234-1234-1234-123456789012"
-        simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
-        simulatorShell.runCommandResponses["xcrun simctl spawn '$simulatorId' launchctl list"] = ""
-        simulatorShell.runCommandResponses["xcrun simctl launch '$simulatorId' 'com.example.app'"] =
-            "com.example.app: 321"
-        simulatorShell.startProcessHandler = { FakeShell.FakeProcess() }
-        simulatorShell.newProcessBuilderHandler = { _ ->
-            ProcessBuilder(listOf("bash", "-lc", "sleep 0.1"))
-        }
+        shell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
+        shell.runCommandResponses["xcrun simctl launch '$simulatorId' 'com.example.app'"] = "com.example.app: 321"
+        val command = mutableListOf<String>()
         val simulatorUtils =
             XcodeUtils(
                 simulatorId,
-                simulatorShell,
-                awaitStop = {},
+                shell,
                 awaitSimulatorProcessRegistration = {},
+                processStarter = {
+                    command += it.command()
+                    FakeShell.FakeProcess()
+                },
             )
 
-        simulatorUtils.record(
-            template = "Time Profiler",
-            instruments = emptyList(),
-            bundleIdentifier = "com.example.app",
-            outputPath = "/tmp/output.trace",
-        )
+        simulatorUtils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/my output.trace", "2s")
 
-        val recordedCommand = simulatorShell.newProcessBuilderCommands.single()
-        assertTrue(recordedCommand.endsWith("'--all-processes'"))
-        assertTrue(recordedCommand.contains("'--output' '/tmp/output.trace'"))
-        assertTrue("xcrun simctl launch '$simulatorId' 'com.example.app'" in simulatorShell.runCommandCalls)
+        assertEquals(321L, simulatorUtils.lastRecordedProcessId)
+        assertEquals(listOf("--attach", "321"), command.takeLast(2))
+        assertTrue(listOf("--device", simulatorId) in command.windowed(2))
+        assertTrue(listOf("--output", "/tmp/my output.trace") in command.windowed(2))
+        assertFalse("--all-processes" in command)
+    }
+
+    @Test
+    fun `physical devices still launch by bundle identifier`() {
+        val command = mutableListOf<String>()
+        val utils =
+            XcodeUtils("test-device-id", shell, processStarter = {
+                command += it.command()
+                FakeShell.FakeProcess()
+            })
+        utils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "2s")
+        assertEquals(listOf("--launch", "--", "com.example.app"), command.takeLast(3))
+        assertTrue(listOf("--device", "test-device-id") in command.windowed(2))
     }
 
     @Test

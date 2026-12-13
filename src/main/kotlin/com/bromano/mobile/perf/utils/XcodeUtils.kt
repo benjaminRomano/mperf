@@ -176,63 +176,31 @@ class XcodeUtils(
         timeLimit: String? = null,
     ) {
         lastRecordedProcessId = null
-        var simulatorProcessId = simulatorProcessId(bundleIdentifier)
-        if (simulatorProcessId == null && boundDeviceIsSimulator) {
-            // xctrace launch can stall indefinitely for a simulator bundle identifier. simctl is the supported,
-            // deterministic app launcher; once it returns a PID, xctrace can attach reliably.
-            simulatorProcessId = launchApp(bundleIdentifier)
-            requireNotNull(simulatorProcessId) { "simctl did not return a PID for $bundleIdentifier" }
-            awaitSimulatorProcessRegistration()
-        }
-        lastRecordedProcessId = simulatorProcessId
-        // Allocations and VM Tracker require a single process registered on the simulator.
-        val attach = boundDeviceIsSimulator && (template == "Allocations" || "Allocations" in instruments)
-        val cmd =
-            "exec " +
-                buildList {
-                    add("xcrun")
-                    add("xctrace")
-                    add("record")
-                    add("--template")
-                    add(template)
-                    if (deviceId != null && (!boundDeviceIsSimulator || attach)) {
-                        add("--device")
-                        add(deviceId)
-                    }
-                    add("--no-prompt")
-                    add("--output")
-                    add(outputPath)
-                    instruments.forEach {
-                        add("--instrument")
-                        add(it)
-                    }
-                    if (timeLimit != null) {
-                        add("--time-limit")
-                        add(timeLimit)
-                    }
-                    if (attach) {
-                        addAll(listOf("--attach", requireNotNull(simulatorProcessId).toString()))
-                    } else if (boundDeviceIsSimulator) {
-                        // Simulator applications are host processes. Recording the host avoids the CoreSimulator
-                        // remote-target handshake, which can hang indefinitely on recent Xcode versions.
-                        add("--all-processes")
-                        Logger.warning(
-                            "Warning: recent Xcode versions cannot target a simulator process reliably; " +
-                                "recording uses a host-wide fallback. The converted profile is filtered to PID " +
-                                "$simulatorProcessId, but the raw Instruments trace contains other host processes " +
-                                "and unified-log instruments do not include Simulator guest events.",
-                        )
-                    } else {
-                        addAll(listOf("--launch", "--", bundleIdentifier))
-                    }
-                }.joinToString(" ") { shellQuote(it) }
-
-        val processBuilder =
-            shell
-                .newProcessBuilder(cmd)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.PIPE)
-        val process = processStarter(processBuilder)
+        // simctl launches Simulator apps reliably. Instruments can then target the exact guest PID on this device.
+        val pid =
+            if (boundDeviceIsSimulator) {
+                simulatorProcessId(bundleIdentifier) ?: run {
+                    val launched = requireNotNull(launchApp(bundleIdentifier)) { "simctl did not return a PID for $bundleIdentifier" }
+                    awaitSimulatorProcessRegistration()
+                    launched
+                }
+            } else {
+                null
+            }
+        lastRecordedProcessId = pid
+        val command =
+            buildList {
+                addAll(listOf("xcrun", "xctrace", "record", "--template", template, "--no-prompt", "--output", outputPath))
+                deviceId?.let { addAll(listOf("--device", it)) }
+                instruments.forEach { addAll(listOf("--instrument", it)) }
+                timeLimit?.let { addAll(listOf("--time-limit", it)) }
+                if (pid != null) {
+                    addAll(listOf("--attach", pid.toString()))
+                } else {
+                    addAll(listOf("--launch", "--", bundleIdentifier))
+                }
+            }
+        val process = processStarter(ProcessBuilder(command).redirectErrorStream(true))
 
         // HACK: IntelliJ debug window doesn't support Ctrl-C, so replace with press any key to terminate.
         val inputProcessor =
