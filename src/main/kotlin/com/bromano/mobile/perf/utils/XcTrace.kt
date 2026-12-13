@@ -75,6 +75,11 @@ internal object XcTrace {
         return unit.toMillis(amount).coerceAtMost(Long.MAX_VALUE - finalizationMillis) + finalizationMillis
     }
 
+    class RecordingFailure(
+        val exitCode: Int,
+        detail: String,
+    ) : IllegalStateException("xctrace failed ($exitCode): $detail")
+
     fun awaitCompletion(
         recorder: Process,
         timeLimit: String?,
@@ -85,7 +90,7 @@ internal object XcTrace {
             "xctrace timed out after ${timeout / 1000}s waiting for the recording to finish: ${diagnostics()}"
         }
         val exit = recorder.exitValue()
-        check(exit == 0) { "xctrace failed ($exit): ${diagnostics()}" }
+        if (exit != 0) throw RecordingFailure(exit, diagnostics())
     }
 
     fun terminate(recorder: Process) {
