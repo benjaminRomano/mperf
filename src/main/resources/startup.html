@@ -64,7 +64,7 @@ code { display:block; font:13px/1.6 ui-monospace,monospace; padding:3px 0 }
 .entry code { font-weight:600 }
 .entry .actions { margin:6px 0 0 }
 .entry button { padding:4px 8px; overflow-wrap:anywhere; text-align:left }
-.entry small { display:block; overflow-wrap:anywhere }
+.entry small,.evidence small { display:block; overflow-wrap:anywhere }
 .evidence { background:#f1f8f6; border-radius:6px; padding:10px 14px; margin-top:8px }
 table { border-collapse:collapse; width:100%; font-size:14px }
 th,td { text-align:right; padding:8px 0 8px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums }
@@ -363,8 +363,9 @@ function detailsFor(row,p) {
   if (row.dataset.rendered) return
   row.dataset.rendered = 'true'
   const {sampled,sampledBytes} = p.evidence
-  node(row,'p','File offset '+fmt(p.page*pageSize)+' B · '+fmt(p.pageIns)+(platform==='ios' ? ' page-ins' : ' major faults')+
-    ' across launches'+(p.mainPageIns == null ? '' : ' · '+fmt(p.mainPageIns)+' on main thread')+
+  const reads = platform==='ios' ? ' page-in' : ' major fault'
+  node(row,'p','File offset '+fmt(p.page*pageSize)+' B · '+fmt(p.pageIns)+reads+(p.pageIns===1 ? '' : 's')+
+    (active.ids.length>1 ? ' across launches' : '')+(p.mainPageIns == null ? '' : ' · '+fmt(p.mainPageIns)+' on main thread')+
     (p.mainVmMs == null ? '' : ' · '+fmt(p.mainVmMs)+' ms main thread VM time'))
   if (sampled.length) {
     const box = node(row,'div',undefined,'evidence')
@@ -372,9 +373,9 @@ function detailsFor(row,p) {
     node(box,'p','Each frame is counted once per stack. Counts across frames can overlap.')
     for (const s of sampled) {
       node(box,'code',s.name)
-      node(box,'small',fmt(s.samples)+' samples · '+s.launches+' of '+active.ids.length+' launches · first at '+fmt(s.firstMs)+' ms')
+      if (s.hits.length > 1) node(box,'small',fmt(s.samples)+' samples · '+s.launches+' of '+active.ids.length+' launches · median first sample at '+fmt(s.firstMs)+' ms')
       hitDetails(box,s.hits)
-      if (s.rule) node(box,'code',s.rule)
+      if (s.rule && s.rule !== s.name) node(box,'code',s.rule)
     }
   } else node(row,'p','No matching stack samples for this page.')
   if (sampledBytes != null) {
@@ -407,7 +408,7 @@ function showPages() {
     const heading = node(row,'summary')
     const file = node(heading,'span',p.file+' · p'+p.page)
     node(file,'span',p.names.length ? sampleLabel(p) : 'No code names','meta')
-    node(heading,'span',p.launches+' / '+active.ids.length+' runs')
+    node(heading,'span',p.launches+' / '+active.ids.length+(active.ids.length===1 ? ' run' : ' runs'))
     node(heading,'span',fmt(p.firstMs)+' ms')
     const n = p.evidence.sampled.length
     const matched = p.evidence.sampledBytes
