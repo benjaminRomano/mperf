@@ -47,15 +47,27 @@ internal class IosFaultCollector(
     fun collect(request: IosFaultRequest) {
         IosRecordingLifecycle.validateWindow(request.settleSeconds, request.timeLimit)
         val output = request.output.toAbsolutePath().normalize()
-        validateOutput(output, request.overwrite)
+        stageCapture(output, request.overwrite) { staging -> captureInto(request, staging, output) }
+    }
+
+    internal fun stageCapture(
+        output: Path,
+        overwrite: Boolean,
+        capture: (Path) -> Unit,
+    ) {
+        validateOutput(output, overwrite)
         Files.createDirectories(output.parent)
-        val staging = Files.createTempDirectory(output.parent, ".${output.fileName}.staging-")
-        Files.writeString(staging.resolve(markerName), marker)
+        val staging = Files.createTempDirectory(output.parent, ".${output.fileName}.partial-")
         try {
-            captureInto(request, staging, output)
+            capture(staging)
+            Files.writeString(staging.resolve(markerName), marker)
             publish(staging, output)
         } finally {
-            if (Files.exists(staging)) deleteTree(staging)
+            if (Files.exists(staging.resolve("xctrace.stdout.log")) || Files.exists(staging.resolve("faults.trace"))) {
+                System.err.println("Incomplete iOS recording retained in $staging. Treat raw host or device data as private.")
+            } else if (Files.exists(staging)) {
+                deleteTree(staging)
+            }
         }
     }
 
