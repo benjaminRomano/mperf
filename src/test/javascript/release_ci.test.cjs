@@ -56,3 +56,12 @@ test("CI scopes only known platform changes and defaults to both for shared or u
   }
   for (const base of [undefined, "", "0".repeat(40), "invalid"]) assert.deepEqual(changedJobs(base), both);
 });
+
+test("device CI waits for host checks and covers superseded main pushes", () => {
+  const ci = require("node:fs").readFileSync(".github/workflows/ci.yml", "utf8");
+  assert.match(ci, /types: \[opened, synchronize, reopened, ready_for_review\]/);
+  assert.match(ci, /github\.event\.pull_request\.draft != true/);
+  assert.match(ci, /changes:\s+needs: build\s+if: >-\s+!cancelled\(\) && github.event_name != 'pull_request'/);
+  assert.match(ci, /event=push&branch=main&status=success&per_page=1/);
+  assert.doesNotMatch(ci, /github\.event\.before/);
+});

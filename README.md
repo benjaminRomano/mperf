@@ -522,7 +522,8 @@ Use `./gradlew test --tests '*ClassName.methodName'` to narrow individual JVM te
 
 ### CI compatibility and failure evidence
 
-Every PR and main push runs host checks, including offline replay. Device jobs run for affected platforms.
+Ready PRs and main pushes run host checks, including offline replay. Device jobs run after a successful
+main build and include affected platforms since the last green main push. Run CI manually for both devices.
 Shared or unfamiliar changes run Android 17 (API 37) and the newest available iPhone Simulator. On an HTTP
 429, CI retries the Android fixture build once with [Google's Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror)
 before installing the APKs.

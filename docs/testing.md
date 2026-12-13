@@ -1,7 +1,9 @@
 # Testing mperf
 
-Run `scripts/test.sh host` for host checks. The ordinary CI build always runs. Device jobs use the PR merge tree
-or the full push diff. Shared code, unfamiliar paths and unavailable base commits trigger both platforms.
+Run `scripts/test.sh host` for local checks. Ready PRs run host checks. After the main build passes,
+CI checks affected device platforms against the last successful main push. This covers changes from
+superseded runs. Shared code, unfamiliar paths and unavailable base commits trigger both platforms.
+Use **CI - Build → Run workflow** to test both platforms on a branch before merging.
 The release workflow checks the exact main commit and runs any skipped device jobs before publishing.
 
 ## Manual compatibility checks

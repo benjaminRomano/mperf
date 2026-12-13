@@ -35,7 +35,7 @@ export function deviceJobs(paths) {
 export function changedJobs(base) {
   if (!/^[a-f0-9]{40}$/.test(base) || /^0+$/.test(base)) return {android: true, ios: true};
   try {
-    // Compare the tested merge tree to the PR base, or the entire push to its previous tip.
+    // Include changes from intervening main pushes that did not finish CI.
     // No rename detection: moving across platforms must test both the old and new path.
     const diff = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"], {encoding: "utf8"});
     return deviceJobs(diff.split("\0").filter(Boolean));
