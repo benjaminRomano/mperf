@@ -217,20 +217,20 @@ internal class AndroidFaultProcessor {
                   MIN(CASE WHEN m.name='activityStart' AND m.ts<a.ts_end THEN m.ts END) AS activity_ts,
                   MIN(CASE WHEN m.name GLOB 'reportFullyDrawn*' AND m.ts>a.ts THEN m.ts END) AS fully_drawn_ts
                 FROM android_startups a
+                JOIN android_startup_processes sp ON sp.startup_id = a.startup_id
+                JOIN process p ON p.upid = sp.upid AND p.pid = $pid
                 LEFT JOIN (
-                  SELECT sp.startup_id, slice.ts, slice.name FROM slice
+                  SELECT thread.upid, slice.ts, slice.name FROM slice
                   JOIN thread_track ON thread_track.id = slice.track_id
                   JOIN thread USING (utid)
-                  JOIN process USING (upid)
-                  JOIN android_startup_processes AS sp USING (upid)
-                  WHERE process.pid = $pid AND thread.is_main_thread = 1
+                  WHERE thread.is_main_thread = 1
                     AND (slice.name = 'activityStart' OR slice.name GLOB 'reportFullyDrawn*')
-                ) m ON m.startup_id = a.startup_id AND m.ts >= a.ts
+                ) m ON m.upid = sp.upid AND m.ts >= a.ts
                 WHERE a.package = '$escaped' GROUP BY a.startup_id, a.ts, a.ts_end, a.startup_type ORDER BY a.ts;
                 """.trimIndent(),
             )
         require(rows.size == 1) {
-            "Expected exactly one startup for $packageName, found ${rows.size}"
+            "Expected exactly one startup for $packageName in PID $pid, found ${rows.size}"
         }
         val row = rows.single()
         val fullyDrawn = row["fully_drawn_ts"]?.toLongOrNull()
