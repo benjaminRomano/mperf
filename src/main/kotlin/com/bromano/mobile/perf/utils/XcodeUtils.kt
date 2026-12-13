@@ -79,16 +79,21 @@ class XcodeUtils(
     }
 
     /** Check that the exact bundle identifier is installed on the selected target. */
-    fun isAppInstalled(bundleIdentifier: String): Boolean {
+    fun isAppInstalled(bundleIdentifier: String): Boolean = isAppInstalled(bundleIdentifier, boundDeviceIsSimulator)
+
+    internal fun isAppInstalled(
+        bundleIdentifier: String,
+        simulator: Boolean,
+    ): Boolean {
         val target = deviceId ?: return false
-        return if (boundDeviceIsSimulator) {
+        return if (simulator) {
             simulatorAppPath(target, bundleIdentifier) != null
         } else {
             try {
                 withDeviceControlJson(
                     "xcrun devicectl device info apps --device ${shellQuote(target)} " +
                         "--bundle-id ${shellQuote(bundleIdentifier)}",
-                ) { root -> root.resultArray("apps").isNotEmpty() }
+                ) { root -> root.resultArray("apps").any { it.stringAt("bundleIdentifier") == bundleIdentifier } }
             } catch (_: Exception) {
                 false
             }
@@ -258,6 +263,9 @@ class XcodeUtils(
     private fun JsonObject.objectAt(name: String): JsonObject? = get(name)?.takeIf { it.isJsonObject }?.asJsonObject
 
     private fun JsonObject.stringAt(name: String): String? = get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+    internal fun simulatorState(json: String): String? =
+        parseSimulatorDevices(json).firstOrNull { it.isAvailable && it.udid.equals(deviceId, true) }?.state
 
     private fun parseSimulatorDevices(json: String): List<SimulatorDevice> {
         if (json.isBlank()) return emptyList()
