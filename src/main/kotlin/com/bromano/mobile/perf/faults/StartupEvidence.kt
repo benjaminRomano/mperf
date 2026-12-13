@@ -3,12 +3,19 @@ package com.bromano.mobile.perf.faults
 import java.nio.file.Files
 import java.nio.file.Path
 
+internal data class SampleHit(
+    val launch: Int,
+    val count: Int,
+    val firstMs: Double,
+)
+
 internal data class SymbolEvidence(
     val name: String,
     val launches: Int,
     val samples: Long,
     val firstMs: Double,
     val rule: String?,
+    val hits: List<SampleHit>,
 )
 
 internal data class PageEvidence(
@@ -82,7 +89,7 @@ internal class StartupEvidence(
     }
 
     fun page(key: Pair<String, Long>): PageEvidence {
-        val hits = mutableMapOf<CodeRange, MutableList<CpuSample>>()
+        val hits = mutableMapOf<CodeRange, MutableList<SampleHit>>()
         val matches = mutableSetOf<CodeRange>()
         var measured: StartupPage? = null
         for (i in pages.indices) {
@@ -95,7 +102,7 @@ internal class StartupEvidence(
                 if (frame in ambiguous) continue
                 val sample = samples[i][frame] ?: continue
                 matches.add(range)
-                if (seen.add(frame)) hits.getOrPut(range) { mutableListOf() }.add(sample)
+                if (seen.add(frame)) hits.getOrPut(range) { mutableListOf() }.add(SampleHit(i + 1, sample.count, sample.firstMs))
             }
         }
         val symbols =
@@ -113,6 +120,7 @@ internal class StartupEvidence(
                         frames.sumOf { it.count.toLong() },
                         distribution(frames.map { it.firstMs }).median,
                         rule,
+                        frames,
                     )
                 }.sortedBy { it.firstMs }
         return PageEvidence(symbols, measured?.let { coveredBytes(it, size, matches.toList()) })
@@ -121,31 +129,56 @@ internal class StartupEvidence(
 
 private val artRule = Regex("""SL[^\s;*?]+;->[^\s(*?]+\([^\s*?)]*\)[^\s*?]+""")
 
-/** Use constant filenames even when replaying an untrusted capture. */
-internal fun exportSuggestions(
-    directory: Path,
+internal data class RuleEvidence(
+    val image: String,
+    val rule: String,
+    val locations: Map<String, List<Long>>,
+    val hits: List<SampleHit>,
+) {
+    val launches = hits.size
+    val firstMs = distribution(hits.map { it.firstMs }).median
+    val samples = hits.sumOf { it.count.toLong() }
+}
+
+/** A method spanning two pages contributes its stack count only once per launch. */
+internal fun startupRules(
     platform: String,
-    group: StartupGroup,
-): Map<String, String> {
-    val exports = mutableMapOf<String, String>()
-    val files = group.pages.groupBy { if (platform == "ios") it.file else "Android" }.toSortedMap()
-    for ((image, pages) in files) {
-        val rules =
-            pages
-                .flatMap { it.evidence.sampled }
-                .sortedWith(compareByDescending<SymbolEvidence> { it.launches }.thenBy { it.firstMs })
-                .mapNotNull { it.rule }
-                .distinct()
-                .filter { rule ->
+    pages: List<PageFrequency>,
+): List<RuleEvidence> =
+    pages
+        .flatMap { page ->
+            page.evidence.sampled.mapNotNull { symbol ->
+                val rule = symbol.rule ?: return@mapNotNull null
+                val image = if (platform == "ios") page.file else "Android"
+                val valid =
                     if (platform == "android") {
                         artRule.matches(rule)
                     } else {
                         rule.isNotBlank() && !rule.startsWith("#") && rule.none { it.isISOControl() }
                     }
-                }
-        if (rules.isEmpty()) continue
-        val name = if (platform == "android") "startup-prof.txt" else "order-${exports.size + 1}.txt"
-        Files.write(directory.resolve(name), rules)
+                if (valid) Triple(image to rule, page, symbol.hits) else null
+            }
+        }.groupBy { it.first }
+        .map { (key, matches) ->
+            val locations = matches.map { it.second }.groupBy({ it.file }, { it.page })
+            val hits = matches.flatMap { it.third }.distinctBy { it.launch }.sortedBy { it.launch }
+            RuleEvidence(key.first, key.second, locations, hits)
+        }.sortedWith(compareByDescending<RuleEvidence> { it.launches }.thenBy { it.firstMs }.thenBy { it.rule })
+
+internal fun exportSuggestions(
+    directory: Path,
+    group: StartupGroup,
+    minimumLaunches: Int = 2,
+): Map<String, String> {
+    val exports = mutableMapOf<String, String>()
+    val files =
+        group.rules
+            .filter { it.launches >= minimumLaunches }
+            .groupBy { it.image }
+            .toSortedMap()
+    for ((image, rules) in files) {
+        val name = if (group.platform == "android") "startup-prof.txt" else "order-${exports.size + 1}.txt"
+        Files.write(directory.resolve(name), rules.map { it.rule })
         exports[image] = name
     }
     return exports

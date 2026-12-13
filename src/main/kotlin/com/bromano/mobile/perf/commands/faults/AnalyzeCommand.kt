@@ -27,6 +27,7 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
         .path(mustExist = true)
         .multiple()
     private val export by option("--export", help = "Write sampled startup rules or linker orders for the candidate or sole build").flag()
+    private val singletons by option("--include-singletons", help = "Also export speculative rules seen in only one launch").flag()
     private val allow by option("--allow-incomparable", help = "Show differences in capture settings for exploratory comparisons").flag()
     private val timings by option("--timings", help = "Independent startup times in ms as a JSON array or AndroidX benchmark report")
         .path(mustExist = true, canBeDir = false)
@@ -35,6 +36,7 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
     private val output by option("-o", "--out", help = "New directory for the analysis").path(canBeFile = false)
 
     override fun run() {
+        if (singletons && !export) throw UsageError("--include-singletons requires --export")
         if (comparisonTimings != null && compare.isEmpty()) throw UsageError("--compare-timings needs --compare")
         val result =
             try {
@@ -52,13 +54,18 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
         if (Files.exists(dir)) throw UsageError("Choose a new directory for the analysis: $dir")
         Files.createDirectories(dir.parent)
         Files.createDirectory(dir)
-        val exports = if (export) exportSuggestions(dir, result.platform, result.candidate ?: result.baseline) else emptyMap()
-        if (export && exports.isEmpty()) echo("No unambiguous sampled code to export", err = true)
+        val minimum = if (singletons) 1 else 2
+        val group = result.candidate ?: result.baseline
+        val exports = if (export) exportSuggestions(dir, group, minimum) else emptyMap()
+        if (export && !singletons && group.rules.any { it.launches == 1 }) {
+            echo("Excluded single-launch rules. Use --include-singletons to inspect them.", err = true)
+        }
+        if (export && exports.isEmpty()) echo("No rules matched the export criteria", err = true)
         if (exports.isNotEmpty() && result.platform == "android") {
             echo("Check rules against build inputs. Minified builds need their original R8 mapping.", err = true)
         }
         exports.forEach { (image, file) -> echo("$image suggestions in $file") }
-        val analysis = result.copy(exports = exports)
+        val analysis = result.copy(exports = exports, minimumLaunches = minimum)
         Json.write(dir.resolve("analysis.json"), analysis)
         val summary = dir.resolve("index.html")
         val template = requireNotNull(javaClass.getResource("/startup.html")).readText()

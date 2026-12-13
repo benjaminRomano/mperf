@@ -78,7 +78,10 @@ mperf analyze session --export -o suggestions
 
 Review `startup-prof.txt` for Android Startup Profile rules. On iOS, each eligible image gets its own
 linker order file, `order-1.txt`, `order-2.txt` and so on. The `exports` field in `analysis.json` maps each
-image to its file. Only unambiguous sampled code qualifies, so a run can produce no export.
+image to its file. A rule must match code on a touched page in at least two independent launches.
+Use `--export --include-singletons` for exploratory exports from one launch. The `rules` in
+`analysis.json` list the image, pages and per-launch sample counts and times, including excluded candidates.
+Methods that cross a page boundary count once per launch.
 
 Apply a small set of reviewed changes, rebuild and install the candidate. Repeat the original capture
 with `-o candidate` on the same device. Keep the app, kernel page size, cache policy and compilation

@@ -90,7 +90,16 @@ internal class StartupAnalysisTest {
         assertEquals(604L, page.sampledBytes)
         assertEquals(listOf(1, 2), page.sampled.map { it.launches })
         assertEquals(listOf(3L, 3L), page.sampled.map { it.samples })
-        exportSuggestions(dir, "android", group)
+        exportSuggestions(dir, group)
+        assertEquals(listOf("SLapp/A;->alpha()V"), Files.readAllLines(dir.resolve("startup-prof.txt")))
+        assertEquals(
+            listOf(1, 2),
+            group.rules
+                .first()
+                .hits
+                .map { it.launch },
+        )
+        exportSuggestions(dir, group, minimumLaunches = 1)
         assertEquals(listOf("SLapp/A;->alpha()V", "SLapp/A;->second()V"), Files.readAllLines(dir.resolve("startup-prof.txt")))
     }
 
@@ -114,8 +123,23 @@ internal class StartupAnalysisTest {
                 .single()
                 .evidence.sampledBytes,
         )
-        assertEquals(mapOf("app" to "order-1.txt"), exportSuggestions(dir, "ios", group))
+        assertTrue(exportSuggestions(dir, group).isEmpty())
+        assertEquals(mapOf("app" to "order-1.txt"), exportSuggestions(dir, group, minimumLaunches = 1))
         assertEquals(listOf("_main"), Files.readAllLines(dir.resolve("order-1.txt")))
+    }
+
+    @Test fun `one method crossing a page boundary cannot inflate sample or launch counts`() {
+        val range = CodeRange("method", 4000, 4400, "Lapp/A;->method()V")
+        val run = run("a", 0, 1)
+        val capture =
+            run.copy(
+                pages = run.pages.map { it.copy(ranges = listOf(range)) },
+                samples = listOf(CpuSample("app.A.method", 20, 5.0)),
+            )
+        val rule = analyzeStartup(listOf(capture)).baseline.rules.single()
+        assertEquals(1, rule.launches)
+        assertEquals(20L, rule.samples)
+        assertEquals(mapOf("base.apk" to listOf(0L, 1L)), rule.locations)
     }
 
     @Test fun `read clean AndroidX timing runs and reject an ambiguous benchmark report`(
