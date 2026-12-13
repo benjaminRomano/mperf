@@ -2,6 +2,8 @@ plugins {
     id("com.android.application")
 }
 
+val layoutExperiment = providers.gradleProperty("mperf.layout").isPresent
+
 android {
     namespace = "com.bromano.mperf.fixture"
     compileSdk { version = release(37) }
@@ -14,10 +16,16 @@ android {
         versionName = "1.0"
     }
 
+    providers.gradleProperty("mperf.profileDir").orNull?.let { profileDir ->
+        require(layoutExperiment)
+        sourceSets.getByName("release").baselineProfiles.srcDir(profileDir)
+    }
+
     buildTypes {
         release {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = layoutExperiment
+            if (layoutExperiment) proguardFiles("layout.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
