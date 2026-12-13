@@ -11,6 +11,13 @@ internal object AndroidCpuSamples {
         pageSize: Int,
     ): String = "\n" + TextFormat.printer().printToString(traceConfig { dataSources += cpuDataSource(packageName, pageSize) })
 
+    private const val NO_STACKS = "No named CPU stacks for the startup process and window. Sampling requires Android 13+."
+    private const val READ_FAILURE = "Could not read startup CPU samples. "
+
+    private fun skippedWarning(count: Number) = "Perfetto skipped $count CPU samples device-wide. The startup profile may be incomplete."
+
+    private fun lostWarning(count: Number) = "Perfetto lost $count CPU profiling records device-wide. Loss per process is unknown."
+
     fun export(
         metadata: MutableMap<String, Any?>,
         pid: Long,
@@ -20,10 +27,14 @@ internal object AndroidCpuSamples {
         query: (String) -> List<Map<String, String>>,
     ) {
         val warnings = mutableListOf<String>()
-        metadata["cpu_lost_records"] = lost
-        metadata["cpu_skipped_samples"] = skipped
-        if (skipped > 0) warnings += "Perfetto skipped $skipped CPU samples device-wide. The startup profile may be incomplete."
-        if (lost > 0) warnings += "Perfetto lost $lost CPU profiling records device-wide. Loss per process is unknown."
+        val previous =
+            listOfNotNull(
+                NO_STACKS,
+                (metadata.put("cpu_lost_records", lost) as? Number)?.let(::lostWarning),
+                (metadata.put("cpu_skipped_samples", skipped) as? Number)?.let(::skippedWarning),
+            )
+        if (skipped > 0) warnings += skippedWarning(skipped)
+        if (lost > 0) warnings += lostWarning(lost)
         val (samples, background) =
             try {
                 val rows = query(sql(pid, startup))
@@ -41,14 +52,15 @@ internal object AndroidCpuSamples {
                 frames(during) to frames(after)
             } catch (failure: Exception) {
                 if (failure is InterruptedException) throw failure
-                warnings += "Could not read startup CPU samples. ${failure.message}"
+                warnings += READ_FAILURE + failure.message
                 emptyList<Map<String, Any?>>() to emptyList()
             }
-        if (samples.isEmpty()) warnings += "No named CPU stacks for the startup process and window. Sampling requires Android 13+."
+        if (samples.isEmpty()) warnings += NO_STACKS
         warnings.forEach { Logger.warning(it) }
         metadata["cpu_samples"] = samples
         metadata["post_launch_workers"] = background
-        metadata["warnings"] = ((metadata["warnings"] as? List<*>).orEmpty() + warnings).distinct()
+        val existing = (metadata["warnings"] as? List<*>).orEmpty()
+        metadata["warnings"] = existing.filterNot { it in previous || it is String && it.startsWith(READ_FAILURE) } + warnings
     }
 
     // Count a method once per sample even when recursion puts it on the stack more than once.
