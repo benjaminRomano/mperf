@@ -74,7 +74,9 @@ class AndroidStartupWindowTest {
                         process(upid, pid) AS (VALUES (10, 42), (20, 99), (30, 42)),
                         thread(utid, upid, is_main_thread) AS (VALUES (1, 10, 1), (2, 10, 0), (3, 20, 1), (4, 30, 1)),
                         thread_track(id, utid) AS (VALUES (1, 1), (2, 2), (3, 3), (4, 4)),
-                        slice(track_id, ts, name) AS (VALUES $slices)
+                        slice(track_id, ts, name) AS (
+                          VALUES $slices, (2, 101, 'activityStart'), (1, 130, 'activityStart'), (1, 110, 'activityStart')
+                        )
                         ${sql.substringAfter("INCLUDE PERFETTO MODULE android.startup.startups;")}
                         """.trimIndent()
                     val csv = directory.resolve("query.csv")
@@ -82,6 +84,7 @@ class AndroidStartupWindowTest {
                     Csv.read(csv)
                 }
             assertEquals(expected, startup.end, slices)
+            assertEquals(110L, startup.activityStart, slices)
         }
     }
 }
