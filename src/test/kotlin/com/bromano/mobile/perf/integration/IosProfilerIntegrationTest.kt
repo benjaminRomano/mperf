@@ -6,6 +6,7 @@ import com.bromano.mobile.perf.gecko.InstrumentsParser
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfiler
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfilerOptions
 import com.bromano.mobile.perf.utils.ShellExecutor
+import com.bromano.mobile.perf.utils.XcTrace
 import com.bromano.mobile.perf.utils.XcodeUtils
 import com.bromano.mobile.perf.utils.shellQuote
 import com.google.gson.JsonParser
@@ -272,16 +273,15 @@ class IosProfilerIntegrationTest {
         pid: Long,
         requiredSchema: String,
     ) {
-        val toc = InstrumentsParser.exportXCTraceXml(path, "--toc")
+        val toc = InstrumentsParser.queryXCTraceTOC(path)
+        val xpath = XPathFactory.newInstance().newXPath()
         val target = "/trace-toc/run/info/target/process[@type='attached']/@pid"
-        val attachedPid = XPathFactory.newInstance().newXPath().evaluate(target, InstrumentsParser.processXCTraceOutput(toc))
-        assertEquals(pid.toString(), attachedPid, "Expected a process-specific Instruments recording")
-        assertTrue(toc.contains("schema=\"$requiredSchema\""), "trace should include the $requiredSchema schema")
+        assertEquals(pid.toString(), xpath.evaluate(target, toc), "Expected a process-specific Instruments recording")
+        assertEquals(requiredSchema, xpath.evaluate("/trace-toc/run/data/table[@schema='$requiredSchema']/@schema", toc))
     }
 
     private fun assertFixtureSignposts(trace: Path) {
-        val signposts =
-            InstrumentsParser.exportXCTraceXml(trace, "--xpath", "/trace-toc/run/data/table[@schema='os-signpost']")
+        val signposts = XcTrace.withExport(trace, "/trace-toc/run/data/table[@schema='os-signpost']") { Files.readString(it) }
         assertTrue(
             signposts.contains("mperf.fixture.workload") && signposts.contains("mperf.fixture.checkpoint"),
             "Missing fixture signposts in $trace. Export excerpt: ${signposts.take(2_000)}",

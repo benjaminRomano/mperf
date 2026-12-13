@@ -1,5 +1,7 @@
 package com.bromano.mobile.perf.utils
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 internal object XcTrace {
@@ -13,6 +15,47 @@ internal object XcTrace {
     }
 
     fun command(vararg arguments: String): List<String> = baseCommand + arguments
+
+    private const val SIGSEGV_EXIT_CODE = 139
+    private val runExport: (List<String>) -> Unit = { Processes.run(it) }
+
+    fun export(
+        input: Path,
+        output: Path,
+        xpath: String? = null,
+        execute: (List<String>) -> Unit = runExport,
+    ) {
+        require(Files.notExists(output)) { "Export already exists: $output" }
+        val selector = if (xpath == null) listOf("--toc") else listOf("--xpath", xpath)
+        val args = command("export", "--input", input.toString()) + selector + listOf("--output", output.toString())
+        var retry = false
+        withRetry(
+            delayMillis = 500,
+            shouldRetry = { (it as? CommandFailure)?.result?.exitCode == SIGSEGV_EXIT_CODE },
+        ) {
+            if (retry) Files.deleteIfExists(output)
+            retry = true
+            execute(args)
+        }
+        require(Files.isRegularFile(output)) { "xctrace did not create XML output at $output" }
+    }
+
+    fun <T> withExport(
+        input: Path,
+        xpath: String? = null,
+        execute: (List<String>) -> Unit = runExport,
+        read: (Path) -> T,
+    ): T {
+        val directory = Files.createTempDirectory("mperf-xctrace-")
+        val output = directory.resolve("export.xml")
+        try {
+            export(input, output, xpath, execute)
+            return read(output)
+        } finally {
+            Files.deleteIfExists(output)
+            Files.delete(directory)
+        }
+    }
 
     private val duration = Regex("""(\d+)(ms|s|m|h)""")
     private val finalizationMillis = TimeUnit.MINUTES.toMillis(5)

@@ -1,7 +1,6 @@
 package com.bromano.mobile.perf.faults
 
 import com.bromano.mobile.perf.commands.faults.IosFaultRequest
-import com.bromano.mobile.perf.gecko.InstrumentsParser
 import com.bromano.mobile.perf.utils.Processes
 import com.bromano.mobile.perf.utils.XcTrace
 import java.nio.file.Files
@@ -159,16 +158,7 @@ internal class IosFaultCollector(
             throw error
         }
         writeResidency(staging, residency)
-        export(trace, staging)
-        if (request.cpuSamples) {
-            val profile =
-                InstrumentsParser.exportXCTraceXml(
-                    trace,
-                    "--xpath",
-                    "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"time-profile\"]",
-                )
-            Files.writeString(staging.resolve("time-profile.xml"), profile)
-        }
+        export(trace, staging, request.cpuSamples)
 
         val metadata =
             mutableMapOf<String, Any?>(
@@ -832,31 +822,14 @@ internal class IosFaultCollector(
     private fun export(
         trace: Path,
         output: Path,
+        cpuSamples: Boolean,
     ) {
-        Processes.run(
-            XcTrace.command(
-                "export",
-                "--input",
-                trace.toString(),
-                "--toc",
-                "--output",
-                output.resolve("trace-toc.xml").toString(),
-            ),
-        )
-        Processes.run(
-            XcTrace.command(
-                "export",
-                "--input",
-                trace.toString(),
-                "--xpath",
-                "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"virtual-memory\" or @schema=\"life-cycle-period\"]",
-                "--output",
-                output.resolve("virtual-memory.xml").toString(),
-            ),
-        )
-        require(Files.size(output.resolve("virtual-memory.xml")) >= 100) {
-            "The trace exported no Virtual Memory rows"
-        }
+        val table = "/trace-toc/run[@number='1']/data/table"
+        XcTrace.export(trace, output.resolve("trace-toc.xml"))
+        val vm = output.resolve("virtual-memory.xml")
+        XcTrace.export(trace, vm, "$table[@schema='virtual-memory' or @schema='life-cycle-period']")
+        require(Files.size(vm) >= 100) { "The trace exported no Virtual Memory rows" }
+        if (cpuSamples) XcTrace.export(trace, output.resolve("time-profile.xml"), "$table[@schema='time-profile']")
     }
 
     private fun validateOutput(
