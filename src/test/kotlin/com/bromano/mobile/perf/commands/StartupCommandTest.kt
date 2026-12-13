@@ -70,10 +70,18 @@ internal class StartupCommandTest {
             }
         command.runWith(
             "--platform android -p example.app --preset io --compilation as-is --max-resident-pages 4 " +
-                "--runs 2 --reclaim-mapped-apks --out $dir",
+                "--runs 2 --reboot-before-collect --reclaim-mapped-apks --out $dir",
         )
         assertEquals(listOf("run-01", "run-02"), requests.map { it.output.fileName.toString() })
-        assertTrue(requests.all { it.cpuSamples && it.ioEvidence && it.reclaimMappedApks && it.compilation == "as-is" })
+        assertTrue(
+            requests.all {
+                it.cpuSamples &&
+                    it.ioEvidence &&
+                    it.rebootBeforeCollect &&
+                    it.reclaimMappedApks &&
+                    it.compilation == "as-is"
+            },
+        )
         assertEquals("emulator", requests.last().device)
         assertEquals(4, requests.last().maxResidentPages)
         val session = Json.readMap(dir.resolve("session.json"))
@@ -148,7 +156,14 @@ internal class StartupCommandTest {
 
     @Test fun `refuse incompatible options and existing sessions before dispatch`() {
         val output = root.resolve("fresh")
-        for (bad in listOf("--runs 0", "--runs 21", "--cache-policy none", "--timing", "--preset cpu --mapping x")) {
+        for (bad in listOf(
+            "--runs 0",
+            "--runs 21",
+            "--cache-policy none",
+            "--timing",
+            "--preset cpu --mapping x",
+            "--preset cpu --reboot-before-collect",
+        )) {
             val cmd = command { _, _ -> error("Must not record") }
             assertNotEquals(0, cmd.test("--platform android -p app $bad --out $output").statusCode)
             assertFalse(Files.exists(output))

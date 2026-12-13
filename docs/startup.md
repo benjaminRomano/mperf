@@ -14,7 +14,7 @@ mperf startup --platform android -p com.example.app --runs 5 --compilation as-is
 ```
 
 The default limit is zero resident pages. Shared APK mappings can leave some pages resident on later
-launches. Use `--max-resident-pages N` only if partially warm captures are acceptable. Check the
+launches. On a dedicated Android test target, `--reboot-before-collect` reboots before **each** recording and still verifies residency. Use `--max-resident-pages N` only if partially warm captures are acceptable. Check the
 residency range and warnings under **Measurements and I/O context** before comparing runs.
 
 Reports group launches by measured pre-launch residency. Cold means zero pages, partially warm means
