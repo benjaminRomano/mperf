@@ -546,7 +546,7 @@ compilation, mapped APK reclaim, I/O evidence and exact DWARF coverage for start
 Missing capabilities fail the test.
 
 Use dedicated test devices without personal apps or accounts. Standard CI retains failure reports and
-fixture outputs for seven days. The iOS retry preserves the first failure even when the retry passes.
+fixture outputs for seven days. The iOS job preserves partial output and logs from the original attempt.
 Raw traces can contain system activity. The manual iOS VM and physical Android workflows keep raw captures
 off artifact storage.
 

@@ -140,31 +140,15 @@ jobs:
         uses: ./.github/actions/setup-build
 
       - name: Run Instruments integration tests
-        id: ios-tests
         shell: bash
         env:
           MPERF_INTEGRATION_ARTIFACTS: ${{ github.workspace }}/build/integration-artifacts
         run: |
           mkdir -p "$MPERF_INTEGRATION_ARTIFACTS"
-          for attempt in 1 2; do
-            if scripts/test.sh ios 2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture-attempt-$attempt.log"; then
-              exit 0
-            fi
-            echo "had_failure=true" >> "$GITHUB_OUTPUT"
-            attempt_dir="$MPERF_INTEGRATION_ARTIFACTS/attempt-$attempt"
-            mkdir -p "$attempt_dir"
-            for report in build/reports/tests build/test-results; do
-              if [ -d "$report" ]; then cp -R "$report" "$attempt_dir/"; fi
-            done
-            if [ "$attempt" -eq 2 ]; then
-              exit 1
-            fi
-            echo "::warning::Xcode failed the live integration run; resetting the fixture Simulator and retrying once"
-            xcrun simctl shutdown "$IOS_SIMULATOR_UDID" || true
-          done
+          scripts/test.sh ios 2>&1 | tee "$MPERF_INTEGRATION_ARTIFACTS/fixture.log"
 
       - name: Preserve iOS fixture failure evidence
-        if: failure() || steps.ios-tests.outputs.had_failure == 'true'
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-fixture-failure-${{ github.run_attempt }}
