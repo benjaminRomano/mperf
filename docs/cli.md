@@ -12,6 +12,7 @@
 | startup | Record repeated launches or profiling sessions and keep the artifacts together |
 | analyze | Summarize saved launches or compare two builds offline |
 | prune | Preview expired startup sessions. Only --apply removes files. |
+| doctor | Check profiling tools and an optional device without recording or requesting root |
 | faults | Analyze startup page-fault patterns on Android or iOS |
 | ios |  |
 | android |  |
@@ -76,6 +77,17 @@
 | --root | path | Parent directory of managed sessions |
 | --older-than-days | int | Keep sessions created in the last N days |
 | --apply |  | Delete the listed sessions |
+| --help, -h |  | Show this message and exit |
+
+## doctor
+**Options**
+
+| Name(s) | Metavar | Description |
+|---|---|---|
+| --platform | (android\|ios) | Toolchain to check |
+| --device, -d | text | Android serial or iOS UDID |
+| --package, -p | text | Installed Android package |
+| --bundle, -b | text | Installed iOS bundle ID |
 | --help, -h |  | Show this message and exit |
 
 ## faults

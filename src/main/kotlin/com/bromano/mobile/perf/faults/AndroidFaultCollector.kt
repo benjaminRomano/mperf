@@ -1,6 +1,7 @@
 package com.bromano.mobile.perf.faults
 
 import com.bromano.mobile.perf.commands.faults.AndroidFaultRequest
+import com.bromano.mobile.perf.tools.AndroidNdk
 import com.bromano.mobile.perf.tools.SimpleperfTools
 import com.bromano.mobile.perf.utils.Adb
 import com.bromano.mobile.perf.utils.CommandResult
@@ -10,8 +11,10 @@ import com.bromano.mobile.perf.utils.sha256
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import kotlin.io.path.isDirectory
 import kotlin.io.path.name
+
+internal fun kernelPageSizes(smaps: String): Set<Long> =
+    Regex("(?m)^KernelPageSize:\\s+(\\d+) kB$").findAll(smaps).map { it.groupValues[1].toLong() * 1024 }.toSet()
 
 internal class AndroidFaultCollector(
     private val engineRoot: Path,
@@ -28,7 +31,7 @@ internal class AndroidFaultCollector(
         pageSize: Int,
         smaps: String,
     ) {
-        val kernelSizes = Regex("(?m)^KernelPageSize:\\s+(\\d+) kB$").findAll(smaps).map { it.groupValues[1].toLong() * 1024 }.toSet()
+        val kernelSizes = kernelPageSizes(smaps)
         require(pageSize > 0 && pageSize and (pageSize - 1) == 0 && kernelSizes == setOf(pageSize.toLong())) {
             "Kernel page sizes $kernelSizes do not match userspace page size $pageSize; simulated 16 KB userspace is not supported for fault capture"
         }
@@ -396,8 +399,8 @@ internal class AndroidFaultCollector(
         abi: String,
         sdk: Int,
     ): Map<String, String> {
-        val ndk = findNdk()
-        val compiler = findCompiler(ndk, abi, sdk)
+        val ndk = AndroidNdk.find()
+        val compiler = AndroidNdk.compiler(ndk, abi, sdk)
         val source = engineRoot.resolve("android/native/page_fault_collector.c")
         val local = output.resolve("page_fault_collector")
         Processes.run(
@@ -424,71 +427,6 @@ internal class AndroidFaultCollector(
             "collector_apk_reclaim_header_sha256" to sha256(source.parent.resolve("apk_cache_reclaim.h")),
             "llvm_symbolizer" to compiler.parent.resolve("llvm-symbolizer").toString(),
         )
-    }
-
-    private fun findNdk(): Path {
-        listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_ROOT"))
-            .map { Path.of(it) }
-            .firstOrNull(Path::isDirectory)
-            ?.let { return it }
-        val sdk =
-            listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"))
-                .firstOrNull()
-                ?.let(Path::of)
-                ?: Path.of(System.getProperty("user.home"), "Library", "Android", "sdk")
-        val root = sdk.resolve("ndk")
-        require(root.isDirectory()) { "Android NDK not found; install one or set ANDROID_NDK_HOME" }
-        return Files.list(root).use { paths ->
-            paths
-                .filter { it.isDirectory() }
-                .max { left, right -> compareVersions(versionKey(left.name), versionKey(right.name)) }
-                .orElseThrow { IllegalStateException("No Android NDK installed under $root") }
-        }
-    }
-
-    private fun versionKey(value: String): List<Int> = Regex("\\d+").findAll(value).map { it.value.toInt() }.toList()
-
-    private fun compareVersions(
-        left: List<Int>,
-        right: List<Int>,
-    ): Int {
-        repeat(maxOf(left.size, right.size)) { index ->
-            val comparison = (left.getOrElse(index) { 0 }).compareTo(right.getOrElse(index) { 0 })
-            if (comparison != 0) return comparison
-        }
-        return 0
-    }
-
-    private fun findCompiler(
-        ndk: Path,
-        abi: String,
-        sdk: Int,
-    ): Path {
-        val host =
-            when {
-                System.getProperty("os.name").startsWith("Mac") -> "darwin"
-                System.getProperty("os.name").startsWith("Windows") -> "windows"
-                else -> "linux"
-            }
-        val prebuilt =
-            Files.list(ndk.resolve("toolchains/llvm/prebuilt")).use { paths ->
-                paths.filter { it.fileName.toString().startsWith(host) }.findFirst().orElseThrow()
-            }
-        val prefix =
-            mapOf(
-                "arm64-v8a" to "aarch64-linux-android",
-                "armeabi-v7a" to "armv7a-linux-androideabi",
-                "x86_64" to "x86_64-linux-android",
-                "x86" to "i686-linux-android",
-            )[abi] ?: error("Unsupported Android ABI: $abi")
-        val exact = prebuilt.resolve("bin/$prefix${maxOf(21, sdk)}-clang")
-        if (Files.exists(exact)) return exact
-        return Files.list(prebuilt.resolve("bin")).use { paths ->
-            paths
-                .filter { it.fileName.toString().matches(Regex("$prefix\\d+-clang")) }
-                .max(Comparator.comparingInt { Regex("(\\d+)-clang$").find(it.name)!!.groupValues[1].toInt() })
-                .orElseThrow { IllegalStateException("No $prefix compiler in $prebuilt") }
-        }
     }
 
     private fun waitStopped(
