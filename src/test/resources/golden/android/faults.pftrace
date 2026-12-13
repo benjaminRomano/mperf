@@ -1,3 +1,11 @@
+<!DOCTYPE html>
+<html>
+<script class="trace-data" type="application/text">
+PROCESS DUMP
+USER PID PPID VSZ RSS WCHAN PC S NAME COMM
+u0_a42 42 1 0 0 0 0 S test.app test.app
+</script>
+<script class="trace-data" type="application/text">
 # tracer: nop
 #
 #           TASK-PID    TGID CPU#  ||||    TIMESTAMP  FUNCTION
@@ -8,3 +16,5 @@
         test.app-42    (   42) [001] .... 1.020000: tracing_mark_write: B|42|activityResume
         test.app-42    (   42) [001] .... 1.030000: tracing_mark_write: E|42
    system_server-100   (  100) [000] .... 1.100000: tracing_mark_write: F|100|launching: test.app|1
+</script>
+</html>
