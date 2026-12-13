@@ -1,0 +1,28 @@
+<trace-query-result>
+  <node>
+    <schema name="virtual-memory"/>
+    <row>
+      <start-time>1000000</start-time>
+      <thread><tid>7</tid><process><pid>99</pid></process></thread>
+      <vm-op fmt="Page In">1</vm-op>
+      <tagged-backtrace id="1">
+        <frame id="2" name="work" addr="0x105">
+          <binary path="/Fixture" arch="arm64" UUID="abc" load-addr="0x100"/>
+        </frame>
+      </tagged-backtrace>
+    </row>
+  </node>
+  <!-- Xcode 27.2 can omit the second schema and reuse IDs from the first table. -->
+  <node>
+    <row>
+      <sample-time>2000000</sample-time>
+      <thread id="1"><tid>5</tid><process><pid>42</pid></process></thread>
+      <tagged-backtrace ref="1"/>
+    </row>
+    <row>
+      <sample-time>3000000</sample-time>
+      <thread ref="1"/>
+      <tagged-backtrace><frame ref="2"/></tagged-backtrace>
+    </row>
+  </node>
+</trace-query-result>

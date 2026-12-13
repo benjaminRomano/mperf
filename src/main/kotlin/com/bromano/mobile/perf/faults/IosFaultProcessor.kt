@@ -1,54 +1,20 @@
 package com.bromano.mobile.perf.faults
 
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Binary
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Frame
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.ProcessInfo
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Row
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Stack
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.ThreadInfo
 import com.bromano.mobile.perf.utils.Processes
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.ArrayDeque
-import javax.xml.stream.XMLInputFactory
-import javax.xml.stream.XMLStreamConstants
 
 internal class IosFaultProcessor {
-    private data class Source(
-        val path: String,
-        val line: Int,
-    )
-
-    private data class Frame(
-        val name: String,
-        val address: String,
-        val binary: IosMachO.Binary,
-        val source: Source,
-    )
-
-    private data class TaggedBacktrace(
-        val label: String,
-        val frames: List<Frame>,
-    )
-
-    private data class ProcessInfo(
-        val name: String,
-        val pid: Long?,
-    )
-
-    private data class ThreadInfo(
-        val name: String,
-        val tid: Long?,
-        val process: ProcessInfo,
-    )
-
-    private data class ElementNode(
-        val tag: String,
-        val attributes: Map<String, String>,
-        val children: MutableList<ElementNode> = mutableListOf(),
-        val text: StringBuilder = StringBuilder(),
-        var value: Any? = null,
-    ) {
-        fun child(tag: String): Any? = children.firstOrNull { it.tag == tag }?.value
-    }
-
     private data class Trace(
         val events: MutableList<Event> = mutableListOf(),
-        val periods: MutableList<ElementNode> = mutableListOf(),
+        val periods: MutableList<Row> = mutableListOf(),
     )
 
     private data class Phase(
@@ -67,7 +33,7 @@ internal class IosFaultProcessor {
         val sizeBytes: Long,
         val durationNs: Long,
         val thread: ThreadInfo,
-        val tagged: TaggedBacktrace,
+        val tagged: Stack,
     )
 
     private val minorOperations = setOf("Page Cache Hit", "Zero Fill", "Copy On Write", "Decompress Memory")
@@ -88,7 +54,7 @@ internal class IosFaultProcessor {
         require(Files.size(vmPath) >= 100) { "The trace exported no Virtual Memory rows" }
         val targetPid = (metadata["target_pid"] as Number).toLong()
         val appBinaryName = metadata["app_binary_name"].toString()
-        val explicitBundleRoot = normalizePosix(metadata["app_bundle_root"]?.toString().orEmpty())
+        val explicitBundleRoot = Path.of(metadata["app_bundle_root"]?.toString().orEmpty()).normalize().toString()
         val analysisWindowMs = (metadata["settle_seconds"] as Number).toDouble() * 1_000.0
         val trace = parse(vmPath, targetPid)
         val appNames = setOf(appBinaryName, "$appBinaryName ($targetPid)")
@@ -200,7 +166,7 @@ internal class IosFaultProcessor {
     }
 
     private fun launchPhases(
-        rows: List<ElementNode>,
+        rows: List<Row>,
         appNames: Set<String>,
         firstNs: Long,
         windowMs: Double,
@@ -208,12 +174,12 @@ internal class IosFaultProcessor {
         val periods =
             rows
                 .mapNotNull { row ->
-                    if ((row.child("process") as? ProcessInfo)?.name !in appNames) return@mapNotNull null
-                    val name = row.child("app-period") as? String ?: return@mapNotNull null
+                    if (row.process?.name !in appNames) return@mapNotNull null
+                    val name = row.appPeriod ?: return@mapNotNull null
                     if (name.substringBefore(" - ") !in setOf("Initializing", "Launching", "Exec")) return@mapNotNull null
-                    val start = row.child("start-time") as? Long ?: return@mapNotNull null
+                    val start = row.startNs ?: return@mapNotNull null
                     // An open Instruments interval has UInt64.max for duration and no observed end.
-                    val duration = row.child("duration") as? Long ?: return@mapNotNull null
+                    val duration = row.durationNs ?: return@mapNotNull null
                     if (duration <= 0 || duration > Long.MAX_VALUE - start) return@mapNotNull null
                     val from = maxOf(0.0, (start - firstNs) / 1e6)
                     val to = minOf(windowMs, (start + duration - firstNs) / 1e6)
@@ -233,140 +199,49 @@ internal class IosFaultProcessor {
         path: Path,
         targetPid: Long,
     ): Trace {
-        val factory = XMLInputFactory.newFactory()
-        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false)
-        factory.setProperty("javax.xml.stream.isSupportingExternalEntities", false)
-        val registry = HashMap<String, Any?>()
-        val stack = ArrayDeque<ElementNode>()
         val trace = Trace()
-        var sourceIndex = 0
-        Files.newInputStream(path).use { input ->
-            val reader = factory.createXMLStreamReader(input)
-            while (reader.hasNext()) {
-                when (reader.next()) {
-                    XMLStreamConstants.START_ELEMENT -> {
-                        val attributes =
-                            (0 until reader.attributeCount).associate {
-                                reader.getAttributeLocalName(it) to reader.getAttributeValue(it)
-                            }
-                        stack.addLast(ElementNode(reader.localName, attributes))
-                    }
-
-                    XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> {
-                        stack.lastOrNull()?.text?.append(reader.text)
-                    }
-
-                    XMLStreamConstants.END_ELEMENT -> {
-                        val node = stack.removeLast()
-                        node.value = resolve(node, registry)
-                        node.attributes["id"]?.let { registry["${node.tag}:$it"] = node.value }
-                        if (node.tag == "row") {
-                            sourceIndex++
-                            val process = node.child("process") as? ProcessInfo ?: continue
-                            if (process.pid != targetPid) continue
-                            if (node.child("app-period") != null) {
-                                trace.periods += node
-                            } else {
-                                node.rowEvent(sourceIndex, process)?.let(trace.events::add)
-                            }
-                        } else {
-                            stack.lastOrNull()?.children?.add(node)
-                        }
-                    }
-                }
+        var index = 0
+        InstrumentsXml.read(path) { row ->
+            index++
+            val process = row.process ?: return@read
+            if (process.pid != targetPid) return@read
+            if (row.appPeriod != null) {
+                trace.periods += row
+            } else {
+                row.rowEvent(index, process)?.let(trace.events::add)
             }
         }
         return trace
     }
 
-    private fun resolve(
-        node: ElementNode,
-        registry: Map<String, Any?>,
-    ): Any? {
-        node.attributes["ref"]?.let { return registry["${node.tag}:$it"] }
-
-        fun child(tag: String): Any? = node.children.firstOrNull { it.tag == tag }?.value
-        return when (node.tag) {
-            "start-time", "duration", "address", "size-in-bytes", "tid", "pid" ->
-                node.text.toString().trim().toULongOrNull()?.let {
-                    if (it <= Long.MAX_VALUE.toULong()) it.toLong() else it
-                }
-
-            "vm-op", "path", "app-period" -> node.attributes["fmt"] ?: node.text.toString()
-            "binary" ->
-                IosMachO.Binary(
-                    name = node.attributes["name"].orEmpty(),
-                    path = normalizePosix(node.attributes["path"].orEmpty()),
-                    uuid = node.attributes["UUID"].orEmpty(),
-                    arch = node.attributes["arch"].orEmpty(),
-                    loadAddress = node.attributes["load-addr"].orEmpty(),
-                )
-
-            "source" -> Source(path = child("path")?.toString().orEmpty(), line = node.attributes["line"]?.toIntOrNull() ?: 0)
-            "frame" ->
-                Frame(
-                    name = node.attributes["name"].orEmpty(),
-                    address = node.attributes["addr"].orEmpty(),
-                    binary = child("binary") as? IosMachO.Binary ?: IosMachO.Binary(),
-                    source = child("source") as? Source ?: Source("", 0),
-                )
-
-            "backtrace" -> node.children.filter { it.tag == "frame" }.mapNotNull { it.value as? Frame }
-            "tagged-backtrace" ->
-                TaggedBacktrace(
-                    label = node.attributes["fmt"].orEmpty(),
-                    frames =
-                        (child("backtrace") as? List<*>)?.filterIsInstance<Frame>()
-                            ?: node.children.mapNotNull { it.value as? Frame },
-                )
-
-            "process" -> ProcessInfo(node.attributes["fmt"].orEmpty(), (child("pid") as? Number)?.toLong())
-            "thread" ->
-                ThreadInfo(
-                    node.attributes["fmt"].orEmpty(),
-                    (child("tid") as? Number)?.toLong(),
-                    child("process") as? ProcessInfo ?: ProcessInfo("", null),
-                )
-
-            else -> node.text.toString()
-        }
-    }
-
-    private fun ElementNode.rowEvent(
+    private fun Row.rowEvent(
         sourceIndex: Int,
         process: ProcessInfo,
     ): Event? {
-        val thread = child("thread") as? ThreadInfo
         if (thread?.process?.pid != null && thread.process.pid != process.pid) return null
-        val operation = child("vm-op")?.toString().orEmpty()
+        val operation = vmOperation ?: return null
         val faultClass =
             when (operation) {
                 in majorOperations -> "Major"
                 in minorOperations -> "Minor"
                 else -> return null
             }
-        val address =
-            when (val value = child("address")) {
-                is ULong -> value
-                is Number -> value.toLong().toULong()
-                else -> 0UL
-            }
         return Event(
             sourceIndex = sourceIndex,
-            timestamp = (child("start-time") as? Number)?.toLong() ?: 0,
+            timestamp = startNs ?: 0,
             faultClass = faultClass,
             operation = operation,
             processName = process.name,
-            address = address,
-            sizeBytes = (child("size-in-bytes") as? Number)?.toLong() ?: 0,
-            durationNs = (child("duration") as? Number)?.toLong() ?: 0,
+            address = address ?: 0UL,
+            sizeBytes = sizeBytes ?: 0,
+            durationNs = durationNs ?: 0,
             thread = thread?.copy(process = process) ?: ThreadInfo("", null, process),
-            tagged = child("tagged-backtrace") as? TaggedBacktrace ?: TaggedBacktrace("", emptyList()),
+            tagged = stack ?: Stack(),
         )
     }
 
     private fun inferBundleRoot(
-        binaries: Set<IosMachO.Binary>,
+        binaries: Set<Binary>,
         appBinaryName: String,
     ): String =
         binaries
@@ -475,7 +350,7 @@ internal class IosFaultProcessor {
     private fun sqliteArgument(path: Path): String = "\"${path.toString().replace("\"", "\"\"")}\""
 
     private fun appOwned(
-        binary: IosMachO.Binary,
+        binary: Binary,
         processName: String,
         appBinaryName: String,
         bundleRoot: String,
@@ -491,19 +366,6 @@ internal class IosFaultProcessor {
         path: String,
         root: String,
     ): Boolean = root.isNotBlank() && path.startsWith("$root/")
-
-    private fun normalizePosix(value: String): String =
-        value
-            .split('/')
-            .fold(mutableListOf<String>()) { parts, part ->
-                when (part) {
-                    "", "." -> Unit
-                    ".." -> if (parts.isNotEmpty()) parts.removeLast()
-                    else -> parts += part
-                }
-                parts
-            }.joinToString("/", prefix = if (value.startsWith('/')) "/" else "")
-            .removeSuffix("/")
 
     private fun frameLabel(frame: Frame): String {
         val name = frame.name.ifBlank { frame.address }

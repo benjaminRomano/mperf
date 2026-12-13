@@ -1,5 +1,6 @@
 package com.bromano.mobile.perf.faults
 
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Binary
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.ByteBuffer
@@ -39,7 +40,7 @@ class IosMachOTest {
     fun `requires UUID and recorded load address and resolves actual read address`() {
         val file = output.resolve("Example")
         Files.write(file, machoFixture())
-        val binary = IosMachO.Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val binary = Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
         val resolver = IosMachO.Resolver(listOf(binary, binary), 16384)
         val result = resolver.resolve(0x200000210UL)
         assertEquals(file.toString(), result["read_file"])
@@ -56,7 +57,7 @@ class IosMachOTest {
     @Test
     fun `sample names must be unambiguous in the whole image even on pages without faults`() {
         val file = output.resolve("Example")
-        val binary = IosMachO.Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val binary = Binary("Example", file.toString(), TEST_UUID, "arm64", "0x200000000")
 
         fun resolver(secondStart: Long): IosMachO.Resolver {
             val bytes = machoFixture()
@@ -80,7 +81,7 @@ class IosMachOTest {
     @Test
     fun `header and precise addresses distinguish functions from code sharing a page`() {
         val file = Files.write(output.resolve("Startup.dylib"), machoFixture())
-        val binary = IosMachO.Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val binary = Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
         val resolver = IosMachO.Resolver(listOf(binary), 16384)
         val header = resolver.resolve(0x200000000UL)
         assertEquals(0L, header["read_file_offset"])
@@ -103,7 +104,7 @@ class IosMachOTest {
         b.putInt(20, 256)
         b.putInt(272, 1)
         val file = Files.write(output.resolve("Startup.dylib"), data)
-        val binary = IosMachO.Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
+        val binary = Binary("Startup", file.toString(), TEST_UUID, "arm64", "0x200000000")
         val resolver = IosMachO.Resolver(listOf(binary), 16384)
         val code = resolver.resolve(0x200000210UL)
         assertEquals(true, code["read_section_is_code"])
@@ -141,7 +142,7 @@ class IosMachOTest {
         val two = output.resolve("Two")
         Files.write(one, machoFixture())
         Files.write(two, machoFixture())
-        val binaries = listOf(one, two).map { IosMachO.Binary("Example", it.toString(), TEST_UUID, "arm64", "0x200000000") }
+        val binaries = listOf(one, two).map { Binary("Example", it.toString(), TEST_UUID, "arm64", "0x200000000") }
         assertTrue(IosMachO.Resolver(binaries, 16384).resolve(0x200000210UL).isEmpty())
     }
 
