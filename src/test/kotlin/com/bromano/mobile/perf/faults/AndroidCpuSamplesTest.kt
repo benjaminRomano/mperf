@@ -35,9 +35,10 @@ class AndroidCpuSamplesTest {
         assertTrue(warnings.any { "No named CPU stacks" in it.toString() })
     }
 
-    @Test fun `only samples from the startup process and time window count once per symbol`(
-        @TempDir directory: Path,
-    ) {
+    private fun nativeSamples(
+        directory: Path,
+        tables: String,
+    ): Map<String, Any?> {
         assumeTrue(java.lang.Boolean.getBoolean("mperf.integration.enabled"), "Uses the pinned native Perfetto binary")
         val trace = Files.createFile(directory.resolve("empty.trace"))
         val processor = NativeTraceProcessor().materialize()
@@ -48,10 +49,7 @@ class AndroidCpuSamplesTest {
                 WITH RECURSIVE android_startup_processes(startup_id, upid) AS (VALUES (3,10), (3,20), (2,30)),
                 process(upid, pid) AS (VALUES (10,42), (20,99), (30,42)),
                 thread(utid, upid, is_main_thread) AS (VALUES (1,10,1), (2,20,1), (3,30,1), (4,10,0)),
-                perf_sample(id, utid, ts, callsite_id) AS (
-                  VALUES (1,1,99,1), (2,1,100,1), (3,1,199,3), (4,1,200,1), (5,2,101,1), (6,3,101,1), (7,1,102,NULL), (8,4,201,3)
-                ), stack_profile_callsite(id, frame_id, parent_id) AS (VALUES (1,1,2), (2,1,3), (3,2,NULL)),
-                stack_profile_frame(id, name, deobfuscated_name, mapping) AS (VALUES (1,'native',NULL,1), (2,'x','App.load',2)),
+                $tables,
                 stack_profile_mapping(id, name) AS (VALUES (1,'/lib/a.so'), (2,'/base.odex')),
                 ${sql.substringAfter("WITH RECURSIVE ")}
                 """.trimIndent()
@@ -59,6 +57,22 @@ class AndroidCpuSamplesTest {
             Files.writeString(csv, Processes.run(listOf(processor.toString(), "-Q", query, trace.toString())).stdout.trimStart())
             Csv.read(csv)
         }
+        return metadata
+    }
+
+    @Test fun `only samples from the startup process and time window count once per symbol`(
+        @TempDir directory: Path,
+    ) {
+        val metadata =
+            nativeSamples(
+                directory,
+                """
+                perf_sample(id, utid, ts, callsite_id) AS (
+                  VALUES (1,1,99,1), (2,1,100,1), (3,1,199,3), (4,1,200,1), (5,2,101,1), (6,3,101,1), (7,1,102,NULL), (8,4,201,3)
+                ), stack_profile_callsite(id, frame_id, parent_id) AS (VALUES (1,1,2), (2,1,3), (3,2,NULL)),
+                stack_profile_frame(id, name, deobfuscated_name, mapping) AS (VALUES (1,'native',NULL,1), (2,'x','App.load',2))
+                """.trimIndent(),
+            )
         val after = (metadata["post_launch_workers"] as List<*>).single() as Map<*, *>
         assertEquals("App.load", after["name"])
         assertEquals(1, after["count"])
@@ -69,5 +83,25 @@ class AndroidCpuSamplesTest {
             ),
             metadata["cpu_samples"],
         )
+    }
+
+    @Test fun `a large startup cannot exhaust the worker symbol budget`(
+        @TempDir directory: Path,
+    ) {
+        val metadata =
+            nativeSamples(
+                directory,
+                """
+                ids(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM ids WHERE i<6001),
+                perf_sample(id, utid, ts, callsite_id) AS (
+                  SELECT i, 4, CASE WHEN i<=4000 THEN 150 ELSE 200 END, i FROM ids
+                ), stack_profile_callsite(id, frame_id, parent_id) AS (SELECT i, i, NULL FROM ids),
+                stack_profile_frame(id, name, deobfuscated_name, mapping) AS (SELECT i, 'method'||i, NULL, 2 FROM ids)
+                """.trimIndent(),
+            )
+        assertEquals(2000, (metadata["cpu_samples"] as List<*>).size)
+        val workers = metadata["post_launch_workers"] as List<*>
+        assertEquals(2000, workers.size)
+        assertEquals("method4001", (workers.first() as Map<*, *>)["name"])
     }
 }

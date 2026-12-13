@@ -29,7 +29,7 @@ internal object AndroidCpuSamples {
                 val rows = query(sql(pid, startup))
 
                 fun frames(rows: List<Map<String, String>>) =
-                    rows.take(2000).map { row ->
+                    rows.map { row ->
                         mapOf(
                             "name" to row.getValue("symbol"),
                             "count" to row.getValue("hits").toInt(),
@@ -76,9 +76,15 @@ internal object AndroidCpuSamples {
           FROM stack JOIN stack_profile_callsite c ON c.id = stack.site
           JOIN stack_profile_frame f ON f.id = c.frame_id
           LEFT JOIN stack_profile_mapping m ON m.id = f.mapping
+        ), counts AS (
+          SELECT symbol, file, count(DISTINCT sample) AS hits, min(ts) AS first_ns, ts >= ${startup.end} AS after_end
+          FROM frames WHERE symbol NOT IN ('', '[unknown]', '??') AND symbol NOT GLOB '0x*'
+          GROUP BY symbol, file, after_end
+        ), ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY after_end ORDER BY hits DESC, first_ns, symbol, file) AS position
+          FROM counts
         )
-        SELECT symbol, file, count(DISTINCT sample) AS hits, min(ts) AS first_ns, ts >= ${startup.end} AS after_end
-        FROM frames WHERE symbol NOT IN ('', '[unknown]', '??') AND symbol NOT GLOB '0x*'
-        GROUP BY symbol, file, after_end ORDER BY after_end, hits DESC, first_ns, symbol, file LIMIT 4000;
+        SELECT symbol, file, hits, first_ns, after_end FROM ranked
+        WHERE position <= 2000 ORDER BY after_end, position;
         """.trimIndent()
 }
