@@ -129,12 +129,18 @@ tasks {
 
     register<Exec>("testFaultViewer") {
         group = "verification"
-        description = "Run shared fault viewer model and navigation regression tests"
+        description = "Run offline JavaScript tests for reports and scripts"
         val tests = fileTree("src/test/javascript") { include("*.test.cjs") }
         commandLine(listOf("node", "--test") + tests.files.sorted())
     }
 
-    check { dependsOn("testFaultViewer", verifyFaultResources) }
+    register<Exec>("testPython") {
+        group = "verification"
+        description = "Run offline Python unit tests"
+        commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "src/test/python")
+    }
+
+    check { dependsOn("testFaultViewer", "testPython", verifyFaultResources) }
 
     // Build a runnable fat JAR via: ./gradlew shadowJar
     named<ShadowJar>("shadowJar") {

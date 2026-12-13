@@ -48,6 +48,8 @@ test("CI scopes only known platform changes and defaults to both for shared or u
   const ios = root + "commands/ios/IosStartCommand.kt";
   const both = {android: true, ios: true};
   assert.deepEqual(deviceJobs(["docs/cli.md", "README.md"]), {android: false, ios: false});
+  assert.deepEqual(deviceJobs(["src/test/python/test_android_experiment.py", "src/test/javascript/report_model.test.cjs"]),
+    {android: false, ios: false});
   assert.deepEqual(deviceJobs([android, "integration-fixtures/android/install.sh", "docs/cli.md"]), {android: true, ios: false});
   assert.deepEqual(deviceJobs([ios, "src/test/resources/ios-fixture/main.m"]), {android: false, ios: true});
   assert.deepEqual(deviceJobs([ios, android]), both);

@@ -15,7 +15,7 @@ const iosCode = [
 export function deviceJobs(paths) {
   let android = false, ios = false;
   for (const file of paths) {
-    if (/^(docs\/|[^/]+\.md$|\.idea\/|\.codex\/|src\/test\/javascript\/|scripts\/(uninstall|install|test-install)\.sh$)/.test(file)) continue;
+    if (/^(docs\/|[^/]+\.md$|\.idea\/|\.codex\/|src\/test\/(javascript|python)\/|scripts\/(uninstall|install|test-install)\.sh$)/.test(file)) continue;
     const kotlin = file.match(/^src\/(main|test)\/kotlin\/com\/bromano\/mobile\/perf\/(.*)$/)?.[2];
     if (androidCode.some(prefix => kotlin?.startsWith(prefix)) ||
         file.startsWith("src/main/proto/") || file.startsWith("src/main/resources/faults-engine/android/") ||
