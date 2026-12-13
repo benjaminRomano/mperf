@@ -42,6 +42,8 @@ internal data class StartupGroup(
     val metrics: Map<String, Distribution>,
     val pages: List<PageFrequency>,
     val jumps: List<CodeJump>,
+    val platform: String,
+    val rules: List<RuleEvidence> = startupRules(platform, pages),
 )
 
 internal data class StartupAnalysis(
@@ -53,6 +55,7 @@ internal data class StartupAnalysis(
     val medianChanges: Map<String, Double>,
     val warnings: List<String>,
     val exports: Map<String, String> = emptyMap(),
+    val minimumLaunches: Int = 2,
 )
 
 private fun StartupCapture.jumps(): List<CodeJump> =
@@ -110,7 +113,7 @@ private fun summarize(
     metrics["codeJumps"] = distribution(jumps.map { it.size.toDouble() })
     metrics["jumpBytes"] = distribution(jumps.map { it.sumOf { jump -> jump.distanceBytes.toDouble() } })
     if (timings.isNotEmpty()) metrics["timingMs"] = distribution(timings)
-    return StartupGroup(runs.map { it.id }, binaries, metrics, pages, transitions)
+    return StartupGroup(runs.map { it.id }, binaries, metrics, pages, transitions, runs.first().platform)
 }
 
 internal fun analyzeStartup(

@@ -54,6 +54,7 @@
 |---|---|---|
 | --compare | path | Candidate capture or group. Repeat to add launches |
 | --export |  | Write sampled startup rules or linker orders for the candidate or sole build |
+| --include-singletons |  | Also export speculative rules seen in only one launch |
 | --allow-incomparable |  | Show differences in capture settings for exploratory comparisons |
 | --timings | path | Independent startup times in ms as a JSON array or AndroidX benchmark report |
 | --compare-timings | path | Independent candidate startup measurements in milliseconds |
