@@ -4,7 +4,7 @@ Use `mperf` to record Android and iOS profiles, inspect startup page faults and 
 It collects Perfetto timelines and CPU samples, Android Runtime method traces, Simpleperf profiles
 and Instruments recordings. View recordings in Perfetto, Firefox Profiler or Instruments.
 
-[Investigate startup I/O](docs/startup.md) · [CLI reference](docs/cli.md) · [Testing](docs/testing.md)
+[Check device readiness](docs/device-readiness.md) · [Investigate startup I/O](docs/startup.md) · [CLI reference](docs/cli.md) · [Testing](docs/testing.md)
 
 ## Requirements
 
@@ -550,7 +550,11 @@ fixture outputs for seven days. The iOS job preserves partial output and logs fr
 Raw traces can contain system activity. The manual iOS VM and physical Android workflows keep raw captures
 off artifact storage.
 
-Before enabling physical Android tests, restrict an ephemeral Linux x64 runner labeled `mperf-rooted-android`
+Run `scripts/test-physical.sh` only when you want a local hardware test.
+See [manual Android and iPhone validation](docs/device-readiness.md#validate-a-physical-device-on-demand).
+The separate manual Actions dispatch for Android requires a trusted self-hosted runner.
+
+Before enabling that runner, restrict an ephemeral Linux x64 runner labeled `mperf-rooted-android`
 to this repository's `.github/workflows/compatibility.yml` on `refs/heads/main`. Provision the Android SDK
 and a dedicated device. Protect `rooted-device-compatibility` with required reviewers and a main-only
 deployment policy. Set `MPERF_ANDROID_SERIAL` in that environment and enable `MPERF_PHYSICAL_CI_ENABLED=true`
