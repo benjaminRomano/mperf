@@ -199,23 +199,32 @@ class XcodeUtils(
                     addAll(listOf("--launch", "--", bundleIdentifier))
                 }
             }
-        val process =
-            processStarter(
-                ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.INHERIT),
-            )
-        try {
-            if (timeLimit == null) {
-                println("Press Enter to stop recording and save the trace.")
-                awaitStop()
-                if (process.isAlive) shell.runArguments(listOf("/bin/kill", "-INT", process.pid().toString()), check = false)
+        val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.INHERIT)
+        // On a fresh launch, simctl can see the app before Instruments can attach to its PID.
+        withRetry(
+            maxAttempts = 2,
+            shouldRetry = { error ->
+                error is XcTrace.RecordingFailure &&
+                    error.exitCode == PROCESS_NOT_FOUND &&
+                    pid != null &&
+                    timeLimit != null &&
+                    Files.notExists(Path.of(outputPath)) &&
+                    simulatorProcessId(bundleIdentifier) == pid
+            },
+        ) {
+            val process = processStarter(builder)
+            try {
+                if (timeLimit == null) {
+                    println("Press Enter to stop recording and save the trace.")
+                    awaitStop()
+                    if (process.isAlive) shell.runArguments(listOf("/bin/kill", "-INT", process.pid().toString()), check = false)
+                }
+                XcTrace.awaitCompletion(process, timeLimit) {
+                    "$template for $bundleIdentifier on $deviceId. Check $outputPath for a partial trace."
+                }
+            } finally {
+                XcTrace.terminate(process)
             }
-            XcTrace.awaitCompletion(process, timeLimit) {
-                "$template for $bundleIdentifier on $deviceId. Check $outputPath for a partial trace."
-            }
-        } finally {
-            XcTrace.terminate(process)
         }
     }
 
@@ -270,6 +279,7 @@ class XcodeUtils(
     )
 
     private companion object {
+        const val PROCESS_NOT_FOUND = 21
         const val SIMULATOR_LIST_COMMAND = "xcrun simctl list devices available --json"
     }
 }
