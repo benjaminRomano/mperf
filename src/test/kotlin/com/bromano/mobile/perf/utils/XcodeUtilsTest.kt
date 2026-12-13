@@ -7,13 +7,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
-import java.io.OutputStream
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
+import kotlin.test.assertFailsWith
 
 class XcodeUtilsTest {
     private lateinit var shell: FakeShell
@@ -211,89 +212,64 @@ class XcodeUtilsTest {
     }
 
     @Test
-    fun `record preserves timeout classification after graceful termination`() {
-        val waitResults = ArrayDeque(listOf(false, true))
-        val simulatorShell =
-            object : FakeShell() {
-                override fun waitFor(
-                    process: Process,
-                    timeout: Long,
-                    unit: TimeUnit,
-                ): Boolean = waitResults.removeFirst()
+    fun `recording reserves time for Xcode finalization and distinguishes timeout from recorder failure`() {
+        val recorder = mock(Process::class.java)
+        `when`(recorder.waitFor(303_000, TimeUnit.MILLISECONDS)).thenReturn(false, true, true)
+        val timeout =
+            assertFailsWith<IllegalStateException> {
+                XcTrace.awaitCompletion(recorder, "3s") { "saving trace" }
             }
-        val simulatorId = "12345678-1234-1234-1234-123456789012"
-        simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
-        simulatorShell.runCommandResponses["xcrun simctl spawn '$simulatorId' launchctl list"] =
-            "123\t0\tUIKitApplication:com.example.app[abc]"
-        val process = RecordingProcess()
-        val simulatorUtils = XcodeUtils(simulatorId, simulatorShell, processStarter = { process })
+        assertTrue(timeout.message.orEmpty().contains("timed out"))
+        verify(recorder, never()).exitValue()
 
-        val error =
-            assertThrows(IllegalStateException::class.java) {
-                simulatorUtils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "1s")
+        `when`(recorder.exitValue()).thenReturn(1, 0)
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                XcTrace.awaitCompletion(recorder, "3s") { "recording stopped" }
             }
-
-        assertEquals("xctrace did not stop before the collection timeout; the trace may be unusable", error.message)
-        assertTrue(process.destroyCalled)
-        assertFalse(process.destroyForciblyCalled)
-        assertTrue(waitResults.isEmpty())
+        assertTrue(failure.message.orEmpty().contains("failed (1): recording stopped"))
+        XcTrace.awaitCompletion(recorder, "3s") { error("Unexpected log read") }
     }
 
     @Test
-    fun `record deadline includes requested duration and finalization grace`() {
-        var waitTimeout: Long? = null
-        var waitUnit: TimeUnit? = null
-        val simulatorShell =
-            object : FakeShell() {
-                override fun waitFor(
-                    process: Process,
-                    timeout: Long,
-                    unit: TimeUnit,
-                ): Boolean {
-                    waitTimeout = timeout
-                    waitUnit = unit
-                    return true
-                }
-            }
-        val simulatorId = "12345678-1234-1234-1234-123456789012"
-        simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
-        simulatorShell.runCommandResponses["xcrun simctl spawn '$simulatorId' launchctl list"] =
-            "123\t0\tUIKitApplication:com.example.app[abc]"
-        val simulatorUtils = XcodeUtils(simulatorId, simulatorShell, processStarter = { RecordingProcess() })
-
-        simulatorUtils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "2m")
-
-        assertEquals(TimeUnit.MINUTES.toMillis(7), waitTimeout)
-        assertEquals(TimeUnit.MILLISECONDS, waitUnit)
-    }
-
-    @Test
-    fun `record reports non-retryable failure when timed-out process cannot be reaped`() {
-        val waitResults = ArrayDeque(listOf(false, false, false))
-        val simulatorShell =
-            object : FakeShell() {
-                override fun waitFor(
-                    process: Process,
-                    timeout: Long,
-                    unit: TimeUnit,
-                ): Boolean = waitResults.removeFirst()
-            }
-        val simulatorId = "12345678-1234-1234-1234-123456789012"
-        simulatorShell.runCommandResponses["xcrun simctl list devices available --json"] = simulatorJson()
-        simulatorShell.runCommandResponses["xcrun simctl spawn '$simulatorId' launchctl list"] =
-            "123\t0\tUIKitApplication:com.example.app[abc]"
-        val process = RecordingProcess()
-        val simulatorUtils = XcodeUtils(simulatorId, simulatorShell, processStarter = { process })
+    fun `timeout terminates the recorder and identifies the output directory`() {
+        val process = mock(Process::class.java)
+        `when`(process.isAlive).thenReturn(true)
+        `when`(process.waitFor(5, TimeUnit.SECONDS)).thenReturn(true)
+        val utils = XcodeUtils("test-device-id", shell, processStarter = { process })
 
         val error =
             assertThrows(IllegalStateException::class.java) {
-                simulatorUtils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "1s")
+                utils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace", "2m")
             }
 
-        assertEquals("xctrace could not be terminated after the collection timeout", error.message)
-        assertTrue(process.destroyCalled)
-        assertTrue(process.destroyForciblyCalled)
-        assertTrue(waitResults.isEmpty())
+        assertTrue(error.message.orEmpty().contains("timed out after 420s"))
+        assertTrue(error.message.orEmpty().contains("/tmp/output.trace"))
+        verify(process).destroy()
+        verify(process, never()).destroyForcibly()
+    }
+
+    @Test
+    fun `stuck recorder escalates to forced termination and reports if it survives`() {
+        val process = mock(Process::class.java)
+        `when`(process.isAlive).thenReturn(true)
+        assertFailsWith<IllegalStateException> { XcTrace.terminate(process) }
+        verify(process).destroy()
+        verify(process).destroyForcibly()
+    }
+
+    @Test
+    fun `interactive recording interrupts xctrace and allows time for symbolication`() {
+        val process = mock(Process::class.java)
+        `when`(process.isAlive).thenReturn(true, false)
+        `when`(process.pid()).thenReturn(321)
+        `when`(process.waitFor(300_000, TimeUnit.MILLISECONDS)).thenReturn(true)
+        val utils = XcodeUtils("test-device-id", shell, awaitStop = {}, processStarter = { process })
+
+        utils.record("Time Profiler", emptyList(), "com.example.app", "/tmp/output.trace")
+
+        assertEquals(listOf("/bin/kill", "-INT", "321"), shell.runArgumentsCalls.single())
+        verify(process, never()).destroy()
     }
 
     @Test
@@ -308,38 +284,5 @@ class XcodeUtilsTest {
 
         assertTrue(simulatorUtils.isAppInstalled("com.example.app"))
         assertFalse(simulatorUtils.isAppInstalled("com.example.other"))
-    }
-
-    private class RecordingProcess : Process() {
-        var destroyCalled = false
-            private set
-        var destroyForciblyCalled = false
-            private set
-
-        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
-
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
-
-        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
-
-        override fun waitFor(): Int = 0
-
-        override fun waitFor(
-            timeout: Long,
-            unit: TimeUnit,
-        ): Boolean = error("Shell controls waits in this test")
-
-        override fun exitValue(): Int = if (destroyCalled) 143 else 0
-
-        override fun destroy() {
-            destroyCalled = true
-        }
-
-        override fun destroyForcibly(): Process {
-            destroyForciblyCalled = true
-            return this
-        }
-
-        override fun isAlive(): Boolean = !destroyCalled || destroyForciblyCalled
     }
 }

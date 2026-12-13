@@ -2,14 +2,8 @@ package com.bromano.mobile.perf.utils
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 
 /**
  * Set of utility Xcode/iOS operations using xcrun commands
@@ -195,7 +189,7 @@ class XcodeUtils(
         lastRecordedProcessId = pid
         val command =
             buildList {
-                addAll(listOf("xcrun", "xctrace", "record", "--template", template, "--no-prompt", "--output", outputPath))
+                addAll(XcTrace.command("record", "--template", template, "--no-prompt", "--output", outputPath))
                 deviceId?.let { addAll(listOf("--device", it)) }
                 instruments.forEach { addAll(listOf("--instrument", it)) }
                 timeLimit?.let { addAll(listOf("--time-limit", it)) }
@@ -205,38 +199,23 @@ class XcodeUtils(
                     addAll(listOf("--launch", "--", bundleIdentifier))
                 }
             }
-        val process = processStarter(ProcessBuilder(command).redirectErrorStream(true))
-
-        // HACK: IntelliJ debug window doesn't support Ctrl-C, so replace with press any key to terminate.
-        val inputProcessor =
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                process.inputStream.forwardToStdout()
-            }
-
-        val stoppedWithinDeadline =
+        val process =
+            processStarter(
+                ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.INHERIT),
+            )
+        try {
             if (timeLimit == null) {
+                println("Press Enter to stop recording and save the trace.")
                 awaitStop()
-                shell.startProcess("kill -INT ${process.pid()}")
-                shell.waitFor(process, 30, TimeUnit.SECONDS)
-            } else {
-                shell.waitFor(process, recordingCompletionTimeoutMillis(timeLimit), TimeUnit.MILLISECONDS)
+                if (process.isAlive) shell.runArguments(listOf("/bin/kill", "-INT", process.pid().toString()), check = false)
             }
-        if (!stoppedWithinDeadline) {
-            process.destroy()
-            var terminated = shell.waitFor(process, 10, TimeUnit.SECONDS)
-            if (!terminated) {
-                process.destroyForcibly()
-                terminated = shell.waitFor(process, 10, TimeUnit.SECONDS)
+            XcTrace.awaitCompletion(process, timeLimit) {
+                "$template for $bundleIdentifier on $deviceId. Check $outputPath for a partial trace."
             }
-            inputProcessor.cancel()
-            if (!terminated) {
-                throw IllegalStateException("xctrace could not be terminated after the collection timeout")
-            }
-            throw IllegalStateException("xctrace did not stop before the collection timeout; the trace may be unusable")
-        }
-        inputProcessor.cancel()
-        if (process.exitValue() != 0) {
-            throw IllegalStateException("xctrace exited with code ${process.exitValue()}")
+        } finally {
+            XcTrace.terminate(process)
         }
     }
 
@@ -290,48 +269,7 @@ class XcodeUtils(
         val isAvailable: Boolean,
     )
 
-    internal companion object {
-        private const val SIMULATOR_LIST_COMMAND = "xcrun simctl list devices available --json"
-
-        // The deadline includes Xcode startup and symbolication, which can take minutes on hosted Macs.
-        private val XCTRACE_FINALIZATION_GRACE_MILLIS = TimeUnit.MINUTES.toMillis(5)
-        private val XCTRACE_TIME_LIMIT = Regex("""^(\d+)(ms|s|m|h)$""")
-
-        fun recordingCompletionTimeoutMillis(timeLimit: String): Long {
-            val match =
-                XCTRACE_TIME_LIMIT.matchEntire(timeLimit.trim())
-                    ?: return XCTRACE_FINALIZATION_GRACE_MILLIS
-            val amount = match.groupValues[1].toLongOrNull() ?: return Long.MAX_VALUE
-            val unitMillis =
-                when (match.groupValues[2]) {
-                    "ms" -> 1L
-                    "s" -> TimeUnit.SECONDS.toMillis(1)
-                    "m" -> TimeUnit.MINUTES.toMillis(1)
-                    "h" -> TimeUnit.HOURS.toMillis(1)
-                    else -> error("Unsupported xctrace duration unit")
-                }
-            val maximumRecordingMillis = Long.MAX_VALUE - XCTRACE_FINALIZATION_GRACE_MILLIS
-            val recordingMillis =
-                if (amount > maximumRecordingMillis / unitMillis) {
-                    maximumRecordingMillis
-                } else {
-                    amount * unitMillis
-                }
-            return recordingMillis + XCTRACE_FINALIZATION_GRACE_MILLIS
-        }
-    }
-
-    private fun InputStream.forwardToStdout() {
-        use {
-            it.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    if (line.contains("Ctrl-C to stop the recording")) {
-                        println("Press any key to end tracing...")
-                    } else {
-                        println(line)
-                    }
-                }
-            }
-        }
+    private companion object {
+        const val SIMULATOR_LIST_COMMAND = "xcrun simctl list devices available --json"
     }
 }

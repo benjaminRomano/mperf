@@ -1,0 +1,56 @@
+package com.bromano.mobile.perf.utils
+
+import java.util.concurrent.TimeUnit
+
+internal object XcTrace {
+    private val baseCommand by lazy {
+        // A translated JVM on Apple Silicon must still use native Instruments.
+        val translated =
+            System.getProperty("os.name").startsWith("Mac") &&
+                System.getProperty("os.arch") == "x86_64" &&
+                Processes.run(listOf("/usr/sbin/sysctl", "-n", "hw.optional.arm64"), check = false).stdout.trim() == "1"
+        if (translated) listOf("/usr/bin/arch", "-arm64", "xcrun", "xctrace") else listOf("xcrun", "xctrace")
+    }
+
+    fun command(vararg arguments: String): List<String> = baseCommand + arguments
+
+    private val duration = Regex("""(\d+)(ms|s|m|h)""")
+    private val finalizationMillis = TimeUnit.MINUTES.toMillis(5)
+
+    // Even short recordings may spend minutes saving and symbolicating on hosted Macs.
+    private fun timeoutMillis(timeLimit: String?): Long {
+        val match = duration.matchEntire(timeLimit.orEmpty().trim()) ?: return finalizationMillis
+        val amount = match.groupValues[1].toLongOrNull() ?: return Long.MAX_VALUE
+        val unit =
+            when (match.groupValues[2]) {
+                "ms" -> TimeUnit.MILLISECONDS
+                "s" -> TimeUnit.SECONDS
+                "m" -> TimeUnit.MINUTES
+                "h" -> TimeUnit.HOURS
+                else -> error("Unsupported xctrace duration unit")
+            }
+        return unit.toMillis(amount).coerceAtMost(Long.MAX_VALUE - finalizationMillis) + finalizationMillis
+    }
+
+    fun awaitCompletion(
+        recorder: Process,
+        timeLimit: String?,
+        diagnostics: () -> String,
+    ) {
+        val timeout = timeoutMillis(timeLimit)
+        check(recorder.waitFor(timeout, TimeUnit.MILLISECONDS)) {
+            "xctrace timed out after ${timeout / 1000}s waiting for the recording to finish: ${diagnostics()}"
+        }
+        val exit = recorder.exitValue()
+        check(exit == 0) { "xctrace failed ($exit): ${diagnostics()}" }
+    }
+
+    fun terminate(recorder: Process) {
+        if (!recorder.isAlive) return
+        recorder.destroy()
+        if (!recorder.waitFor(5, TimeUnit.SECONDS)) {
+            recorder.destroyForcibly()
+            check(recorder.waitFor(5, TimeUnit.SECONDS)) { "xctrace could not be terminated after the collection timeout" }
+        }
+    }
+}

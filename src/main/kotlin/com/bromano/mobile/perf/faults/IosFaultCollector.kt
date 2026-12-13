@@ -3,6 +3,7 @@ package com.bromano.mobile.perf.faults
 import com.bromano.mobile.perf.commands.faults.IosFaultRequest
 import com.bromano.mobile.perf.gecko.InstrumentsParser
 import com.bromano.mobile.perf.utils.Processes
+import com.bromano.mobile.perf.utils.XcTrace
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -36,9 +37,7 @@ internal class IosFaultCollector(
         val listener: Process,
         val stdout: Path,
         val stderr: Path,
-        val command: List<String>,
         val startedNs: Long,
-        var readyNs: Long? = null,
     )
 
     private val markerName = ".ios-fault-visualizer-capture"
@@ -112,10 +111,14 @@ internal class IosFaultCollector(
         val timeLimit = request.timeLimit ?: kotlin.math.ceil(request.settleSeconds + 5).toInt()
         val trace = staging.resolve("faults.trace")
         val recording = startRecording(target, trace, timeLimit, staging, request.cpuSamples)
-        var targetPid: Long? = null
-        var launchNs: Long? = null
+        val capturedPid: Long
+        val capturedLaunchNs: Long
+        val readyNs: Long
         try {
-            waitReady(recording, Duration.ofSeconds(20))
+            readyNs =
+                IosRecordingLifecycle.awaitReady(recording.process, recording.listener, Duration.ofSeconds(20)) {
+                    recordingLogs(recording)
+                }
             if (target.simulator && installedBundle != null && cache["residency_gate"] == true) {
                 val beforeLaunch = measureResidency(installedBundle, "immediately_before_target_launch", staging)
                 residency += beforeLaunch
@@ -140,24 +143,21 @@ internal class IosFaultCollector(
                 cache["residency_immediately_before_launch"] = summarize(beforeLaunch)
             }
             check(recording.process.isAlive) { "xctrace exited between readiness and target launch" }
-            launchNs = System.nanoTime()
-            targetPid = launch(target, bundle, request.appArguments, staging)
+            capturedLaunchNs = System.nanoTime()
+            capturedPid = launch(target, bundle, request.appArguments, staging)
             IosRecordingLifecycle.requirePostLaunchWindow(recording.process, request.settleSeconds) {
-                Files.readString(recording.stderr).trim()
+                recordingLogs(recording)
             }
             if (target.simulator && installedBundle != null && cache["residency_gate"] == true) {
                 val afterLaunch = measureResidency(installedBundle, "after_target_launch", staging)
                 residency += afterLaunch
                 cache["residency_after_target_launch"] = summarize(afterLaunch)
             }
-            IosRecordingLifecycle.awaitCompletion(recording.process, timeLimit) { recordingLogs(recording) }
+            XcTrace.awaitCompletion(recording.process, "${timeLimit}s") { recordingLogs(recording) }
         } catch (error: Throwable) {
             abort(recording)
             throw error
         }
-        val capturedPid = requireNotNull(targetPid) { "Target launch did not return a PID" }
-        val readyNs = requireNotNull(recording.readyNs) { "Recording readiness timestamp is missing" }
-        val capturedLaunchNs = requireNotNull(launchNs) { "Target launch timestamp is missing" }
         writeResidency(staging, residency)
         export(trace, staging)
         if (request.cpuSamples) {
@@ -217,7 +217,7 @@ internal class IosFaultCollector(
                     ),
                 "tool_versions" to
                     mapOf(
-                        "xctrace" to Processes.run(xctraceCommand("version")).stdout.trim(),
+                        "xctrace" to Processes.run(XcTrace.command("version")).stdout.trim(),
                         "xcode" to Processes.run(listOf("xcodebuild", "-version")).stdout.trim(),
                         "mperf_faults" to "kotlin",
                     ),
@@ -268,7 +268,7 @@ internal class IosFaultCollector(
             }
         val physical =
             Processes
-                .run(xctraceCommand("list", "devices"))
+                .run(XcTrace.command("list", "devices"))
                 .stdout
                 .lineSequence()
                 .dropWhile { it.trim() != "== Devices ==" }
@@ -502,11 +502,11 @@ internal class IosFaultCollector(
                 Processes.run(listOf("xcrun", "devicectl", "device", "reboot", "--device", target.identifier))
                 val deadline = System.nanoTime() + Duration.ofMinutes(4).toNanos()
                 while (System.nanoTime() < deadline) {
-                    val devices = Processes.run(xctraceCommand("list", "devices"), check = false)
+                    val devices = Processes.run(XcTrace.command("list", "devices"), check = false)
                     if (devices.exitCode == 0 && target.identifier in devices.stdout) break
                     Thread.sleep(3_000)
                 }
-                require(target.identifier in Processes.run(xctraceCommand("list", "devices")).stdout) {
+                require(target.identifier in Processes.run(XcTrace.command("list", "devices")).stdout) {
                     "Physical device ${target.name} did not reconnect after reboot"
                 }
                 mutableMapOf("procedure" to "physical-device-reboot", "confidence" to "best-effort-reboot", "residency_gate" to false)
@@ -711,7 +711,7 @@ internal class IosFaultCollector(
         output: Path,
         cpuSamples: Boolean,
     ): Recording {
-        val instruments = Processes.run(xctraceCommand("list", "instruments")).stdout.lines()
+        val instruments = Processes.run(XcTrace.command("list", "instruments")).stdout.lines()
         require(instruments.any { it.trim() == "Virtual Memory Trace" }) {
             "This Xcode installation does not expose Virtual Memory Trace"
         }
@@ -725,18 +725,19 @@ internal class IosFaultCollector(
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
         val command =
-            xctraceCommand(
-                "record",
-                "--instrument",
-                "Virtual Memory Trace",
-                "--all-processes",
-                "--time-limit",
-                "${timeLimit}s",
-                "--output",
-                trace.toString(),
-                "--notify-tracing-started=$notification",
-                "--no-prompt",
-            ).toMutableList()
+            XcTrace
+                .command(
+                    "record",
+                    "--instrument",
+                    "Virtual Memory Trace",
+                    "--all-processes",
+                    "--time-limit",
+                    "${timeLimit}s",
+                    "--output",
+                    trace.toString(),
+                    "--notify-tracing-started=$notification",
+                    "--no-prompt",
+                ).toMutableList()
         if (cpuSamples) command += listOf("--instrument", "Time Profiler")
         if (!target.simulator) command += listOf("--device", target.identifier)
         val stdout = output.resolve("xctrace.stdout.log")
@@ -748,21 +749,11 @@ internal class IosFaultCollector(
                     .redirectOutput(stdout.toFile())
                     .redirectError(stderr.toFile())
                     .start()
-            Recording(process, listener, stdout, stderr, command, started)
+            Recording(process, listener, stdout, stderr, started)
         } catch (error: Throwable) {
             listener.destroyForcibly()
             throw error
         }
-    }
-
-    private fun waitReady(
-        recording: Recording,
-        timeout: Duration,
-    ) {
-        recording.readyNs =
-            IosRecordingLifecycle.awaitReady(recording.process, recording.listener, timeout) {
-                recordingLogs(recording)
-            }
     }
 
     private fun launch(
@@ -822,17 +813,14 @@ internal class IosFaultCollector(
         }
 
     private fun abort(recording: Recording) {
-        if (recording.process.isAlive) {
-            Processes.run(listOf("/bin/kill", "-INT", recording.process.pid().toString()), check = false)
-            if (!recording.process.waitFor(15, TimeUnit.SECONDS)) {
-                recording.process.destroy()
-                if (!recording.process.waitFor(5, TimeUnit.SECONDS)) {
-                    recording.process.destroyForcibly()
-                    recording.process.waitFor(5, TimeUnit.SECONDS)
-                }
-            }
-        }
         if (recording.listener.isAlive) recording.listener.destroyForcibly()
+        if (!recording.process.isAlive) return
+        try {
+            Processes.run(listOf("/bin/kill", "-INT", recording.process.pid().toString()), check = false)
+            recording.process.waitFor(15, TimeUnit.SECONDS)
+        } finally {
+            XcTrace.terminate(recording.process)
+        }
     }
 
     private fun recordingLogs(recording: Recording): String =
@@ -846,7 +834,7 @@ internal class IosFaultCollector(
         output: Path,
     ) {
         Processes.run(
-            xctraceCommand(
+            XcTrace.command(
                 "export",
                 "--input",
                 trace.toString(),
@@ -856,7 +844,7 @@ internal class IosFaultCollector(
             ),
         )
         Processes.run(
-            xctraceCommand(
+            XcTrace.command(
                 "export",
                 "--input",
                 trace.toString(),
@@ -869,16 +857,6 @@ internal class IosFaultCollector(
         require(Files.size(output.resolve("virtual-memory.xml")) >= 100) {
             "The trace exported no Virtual Memory rows"
         }
-    }
-
-    private fun xctraceCommand(vararg arguments: String): List<String> {
-        val arm =
-            Processes.run(
-                listOf("/usr/sbin/sysctl", "-n", "hw.optional.arm64"),
-                check = false,
-            )
-        val prefix = if (arm.exitCode == 0 && arm.stdout.trim() == "1") listOf("/usr/bin/arch", "-arm64") else emptyList()
-        return prefix + listOf("xcrun", "xctrace") + arguments
     }
 
     private fun validateOutput(

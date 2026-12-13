@@ -1,6 +1,5 @@
 package com.bromano.mobile.perf.faults
 
-import com.bromano.mobile.perf.utils.XcodeUtils
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
@@ -50,18 +49,5 @@ internal object IosRecordingLifecycle {
                     "(exit ${recorder.exitValue()}, requested ${settleSeconds}s)\n${logs()}",
             )
         }
-    }
-
-    fun awaitCompletion(
-        recorder: Process,
-        timeLimitSeconds: Int,
-        logs: () -> String,
-    ) {
-        val timeout = XcodeUtils.recordingCompletionTimeoutMillis("${timeLimitSeconds}s")
-        check(recorder.waitFor(timeout, TimeUnit.MILLISECONDS)) {
-            "xctrace timed out after ${timeout / 1000}s waiting for the recording to finish: ${logs()}"
-        }
-        val exit = recorder.exitValue()
-        check(exit == 0) { "xctrace failed ($exit): ${logs()}" }
     }
 }
