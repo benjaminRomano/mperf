@@ -13,7 +13,7 @@ on:
         type: boolean
         required: true
   pull_request:
-    branches: ["**"]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -24,6 +24,13 @@ concurrency:
 
 jobs:
   changes:
+    needs: build
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      (needs.build.result == 'success' || (github.ref_type == 'tag' && github.event_name == 'push'))
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -38,17 +45,25 @@ jobs:
       - name: Select device jobs
         id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
             echo "android=${{ inputs.android }}" >> "$GITHUB_OUTPUT"
             echo "ios=${{ inputs.ios }}" >> "$GITHUB_OUTPUT"
           else
+            # A superseded main run may never have reached device tests.
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              export BASE_SHA
+              BASE_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=1" \
+                --jq '.workflow_runs[0].head_sha // empty')" || BASE_SHA=""
+            fi
             node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
           fi
 
   build:
-    if: github.ref_type != 'tag' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.ref_type != 'tag' || github.event_name == 'workflow_dispatch') &&
+      github.event.pull_request.draft != true
     name: Build (Gradle, JDK 21)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -96,7 +111,7 @@ jobs:
 
   ios-integration:
     needs: changes
-    if: needs.changes.outputs.ios != 'false'
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ios == 'true'"
     name: iOS Simulator integration
     runs-on: macos-26
     timeout-minutes: 45
@@ -161,7 +176,7 @@ jobs:
 
   android-integration:
     needs: changes
-    if: needs.changes.outputs.android != 'false'
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.android == 'true'"
     name: Android emulator integration
     runs-on: ubuntu-latest
     timeout-minutes: 60
