@@ -84,6 +84,7 @@ Open `session/summary/index.html` or `ios-session/summary/index.html` to find re
 code pages. Inspect an individual launch in `run-01/report.html`. The [startup guide](docs/startup.md)
 covers the `io`, `cpu` and `memory` presets, offline comparisons with `mperf analyze`, suggested
 Startup Profile rules and linker orders, and safe cleanup with `mperf prune`.
+Run the [Android layout and overhead experiments](docs/experiments.md) on demand to check a rebuilt APK or estimate sampling cost.
 
 For one detailed recording, use `mperf faults android` or `mperf faults ios`. Add `--cpu-samples`
 to capture CPU stacks alongside faults. See the [CLI reference](docs/cli.md) for all options.

@@ -80,6 +80,12 @@ before acting on a pattern. A CPU sample matched to a method in the same launch 
 Sampling can miss short calls, and other code on the page may never execute. Ambiguous names are excluded
 from suggestions. A sample alone cannot identify which instruction caused a fault.
 
+Expand **First observed by phase** to see when each method first appeared in a stack. On Android
+the report uses main-thread activity start, first frame and fully drawn markers when present. iOS uses
+the recorded launch intervals. A method can appear in different groups across launches. Counts cover
+the whole startup window for that launch. Later Android worker counts cover only the recorded time
+after the cutoff and never enter the profile.
+
 For minified Android builds, supply the exact build's `--mapping path/to/mapping.txt` when recording.
 Check the R8 map ID and source descriptors before using any rules. For native code, supply unstripped
 Android libraries with `--native-symbols` or matching iOS symbol bundles with `--dsym`. Repeat either
@@ -99,7 +105,12 @@ linker order file, `order-1.txt`, `order-2.txt` and so on. The `exports` field i
 image to its file. A rule must match code on a touched page in at least two independent launches.
 Use `--export --include-singletons` for exploratory exports from one launch. The `rules` in
 `analysis.json` list the image, pages and per-launch sample counts and times, including excluded candidates.
-Methods that cross a page boundary count once per launch.
+Methods that cross a page boundary count once per launch. Expand **Startup Profile suggestions** or
+**Linker order suggestions** to check each rule, its sample times and its matching pages. Page links
+show the byte offset of the start of the page in its file.
+
+For a repeatable exercise on the Android fixture, run the [optional rebuild experiment](experiments.md).
+The separate overhead experiment alternates sampled and unsampled launches.
 
 Apply a small set of reviewed changes, rebuild and install the candidate. Repeat the original capture
 with `-o candidate` on the same device. Keep the app, kernel page size, cache policy and compilation

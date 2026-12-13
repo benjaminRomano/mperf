@@ -60,6 +60,11 @@ gap:18px; padding:13px 0; border:0; border-radius:0; border-top:1px solid var(--
 .page[open] { padding-bottom:6px }
 .tag { font-size:12px; padding:4px 7px; background:var(--mint); color:var(--teal); text-align:center; border-radius:5px }
 code { display:block; font:13px/1.6 ui-monospace,monospace; padding:3px 0 }
+.entry { border-top:1px solid var(--line); padding:12px 0 }
+.entry code { font-weight:600 }
+.entry .actions { margin:6px 0 0 }
+.entry button { padding:4px 8px; overflow-wrap:anywhere; text-align:left }
+.entry small { display:block; overflow-wrap:anywhere }
 .evidence { background:#f1f8f6; border-radius:6px; padding:10px 14px; margin-top:8px }
 table { border-collapse:collapse; width:100%; font-size:14px }
 th,td { text-align:right; padding:8px 0 8px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums }
@@ -100,6 +105,15 @@ td small { display:block }
 <section><h2>Code region jumps</h2>
 <p>Consecutive first touches across separate regions of the same file, ranked by repeat count and time between touches. Select a pair to inspect its pages.</p>
 <div id="jumps"></div></section>
+<details class="panel" id="proposals">
+<summary id="ruleSummary"></summary>
+<p id="criteria"></p><div id="rules"></div>
+</details>
+<details class="panel" id="phases">
+<summary id="phaseSummary"></summary>
+<p>Grouped by the phase of the first sample in each launch. Counts include the whole recording window for that group. Later Android worker samples are excluded from suggestions.</p>
+<div id="methods"></div>
+</details>
 <section id="pages"><div class="row"><h2>Page evidence</h2><small id="count" aria-live="polite"></small></div>
 <div class="actions"><input aria-label="Find a file, symbol or page" type="search" id="search" placeholder="Find a file, symbol or page"><label><input id="samples" type="checkbox"> Sampled code</label><label><input id="mainReads" type="checkbox"> Main thread reads</label><button id="clear">Reset</button></div>
 <p>Pages with main thread reads appear first. Times show the median first touch. Amber tags mark matched ranges covering less than 25% of a page.</p>
@@ -238,6 +252,72 @@ function sampleLabel(p) {
   if (p?.evidence.sampled.length) return 'Sampled · '+p.evidence.sampled[0].name
   return p?.names.length ? 'On page · '+p.names[0] : 'Unresolved code'
 }
+function entries(area, items, render) {
+  let shown = 0
+  function more() {
+    for (const item of items.slice(shown,shown+20)) render(node(area,'div',undefined,'entry'),item)
+    shown += 20
+    if (shown < items.length) {
+      const button = node(area,'button','Show more')
+      button.onclick = () => { button.remove(); more() }
+    }
+  }
+  more()
+}
+function hitDetails(row,hits) {
+  for (const h of hits) {
+    node(row,'small','Launch '+h.launch+' · first at '+fmt(h.firstMs)+' ms'+(h.phase ? ' · '+h.phase : '')+
+      ' · '+fmt(h.count)+(h.count===1 ? ' sample' : ' samples'))
+  }
+}
+function suggestions(index) {
+  const rules = el('rules')
+  rules.replaceChildren()
+  const threshold = report.minimumLaunches
+  const eligible = active.rules.filter(r => r.launches >= threshold).length
+  const label = platform==='ios' ? 'Linker order' : 'Startup Profile'
+  el('ruleSummary').textContent = label+' suggestions · '+eligible+' of '+active.rules.length+' qualify'
+  el('criteria').textContent = (threshold===1 ? 'Exploratory export includes single-launch matches.' :
+    'Each rule needs a matching method and a touched page in at least two launches.')+
+    (candidate && active===baseline ? ' Only candidate rules can be exported.' : '')+
+    ' Select a page to see the other code on it.'
+  if (!active.rules.length) node(rules,'p','No unambiguous matches between sampled code and touched pages.')
+  entries(rules,active.rules,(row,r) => {
+    const status = r.launches>1 ? 'Repeated' : threshold===1 ? 'Exploratory' : 'Excluded · one launch'
+    const output = active===group && r.launches>=threshold && report.exports[r.image]
+    const heading = node(row,'div',undefined,'row')
+    node(heading,'span',status,r.launches>1 ? 'tag' : 'tag sparse')
+    node(heading,'small',r.launches+' / '+active.ids.length+(active.ids.length===1 ? ' launch · ' : ' launches · ')+
+      fmt(r.samples)+(r.samples===1 ? ' sample' : ' samples')+
+      (output ? ' · '+output : ''))
+    node(row,'code',r.rule)
+    hitDetails(row,r.hits)
+    const links = node(row,'div',undefined,'actions')
+    for (const [file,pages] of Object.entries(r.locations)) for (const p of pages) {
+      const button = node(links,'button',file+' · p'+p+' · '+fmt(p*pageSize)+' B')
+      button.onclick = () => inspect([index.get(file+'/'+p)])
+    }
+  })
+}
+function phases() {
+  const area = el('methods')
+  area.replaceChildren()
+  const groups = new Map()
+  for (const method of active.methods) {
+    if (!groups.has(method.phase)) groups.set(method.phase,[])
+    groups.get(method.phase).push(method)
+  }
+  el('phases').hidden = !groups.size
+  el('phaseSummary').textContent = 'First observed by phase · '+groups.size+(groups.size===1 ? ' group' : ' groups')
+  for (const [phase,methods] of groups) {
+    const section = node(area,'details')
+    node(section,'summary',phase+' · '+methods.length)
+    entries(section,methods,(row,m) => {
+      node(row,'code',(m.image ? m.image+' · ' : '')+m.name)
+      hitDetails(row,m.hits)
+    })
+  }
+}
 function layout() {
   el('switch').replaceChildren()
   if (candidate) for (const side of [baseline,candidate]) {
@@ -250,10 +330,12 @@ function layout() {
   area.replaceChildren()
   if (!active.jumps.length) node(area,'p','No jumps between separated code regions were observed.')
   const index = new Map(active.pages.map(p => [p.file+'/'+p.page,p]))
+  suggestions(index)
+  phases()
   for (const j of active.jumps.slice(0,5)) {
     const button = node(area,'button',undefined,'jump')
     const left = node(button,'div')
-    node(left,'b',j.launches+' / '+active.ids.length+' launches')
+    node(left,'b',j.launches+' / '+active.ids.length+(active.ids.length===1 ? ' launch' : ' launches'))
     const bar = node(left,'span',undefined,'bar')
     node(bar,'i').style.width = 100*j.launches/active.ids.length+'%'
     const middle = node(button,'div')
@@ -291,6 +373,7 @@ function detailsFor(row,p) {
     for (const s of sampled) {
       node(box,'code',s.name)
       node(box,'small',fmt(s.samples)+' samples · '+s.launches+' of '+active.ids.length+' launches · first at '+fmt(s.firstMs)+' ms')
+      hitDetails(box,s.hits)
       if (s.rule) node(box,'code',s.rule)
     }
   } else node(row,'p','No matching stack samples for this page.')
