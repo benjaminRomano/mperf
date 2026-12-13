@@ -121,6 +121,10 @@ class IosProfilerIntegrationTest {
             assertEquals("complete", metadata["processing_status"])
             val samples = metadata["cpu_samples"] as List<*>
             assertTrue(samples.any { (it as Map<*, *>)["file"] == "MperfFixture" })
+            if ("schema=\"life-cycle-period\"" in Files.readString(output.resolve("trace-toc.xml"))) {
+                val phases = metadata["phases"] as List<*>
+                assertTrue(phases.any { (it as Map<*, *>)["name"].toString().startsWith("Launching - ") })
+            }
             assertEquals(true, (metadata["capture_lifecycle"] as Map<*, *>)["readiness_preceded_launch"])
             assertTrue(Files.size(output.resolve("report.html")) > 0)
 

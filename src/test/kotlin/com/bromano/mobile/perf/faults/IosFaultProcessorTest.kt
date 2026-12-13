@@ -72,6 +72,52 @@ class IosFaultProcessorTest {
     }
 
     @Test
+    fun `launch phases share the first fault clock and retain only observed target intervals`() {
+        Json.write(
+            output.resolve("capture_metadata.json"),
+            mapOf("schema_version" to 1, "target_pid" to 42, "app_binary_name" to "App", "settle_seconds" to 0.010),
+        )
+
+        fun period(
+            start: Int,
+            duration: String,
+            name: String,
+            process: Int = 1,
+        ) = """
+            <row><start-time>${start}000000</start-time><duration>$duration</duration>
+            <process ref="$process"/><app-period fmt="Launching - $name"/></row>
+            """.trimIndent()
+
+        Files.writeString(
+            output.resolve("virtual-memory.xml"),
+            """
+            <trace-query-result><node>
+              <process id="1" fmt="App (42)"><pid>42</pid></process>
+              <process id="2" fmt="Other (42)"><pid>42</pid></process>
+              <process id="3" fmt="App"><pid>99</pid></process>
+              ${period(8, "7000000", "Outer")}
+              ${period(11, "1000000", "Inner")}
+              ${period(15, "1000000", "Wrong PID", 3)}
+              ${period(15, "1000000", "Wrong image", 2)}
+              ${period(16, "18446744073709551615", "Open")}
+              ${period(17, "5000000", "Rendering")}
+            </node><node>
+              <row><start-time>10000000</start-time><duration>500</duration><process ref="1"/>
+              <vm-op fmt="Page Cache Hit"/><size-in-bytes>16384</size-in-bytes></row>
+            </node></trace-query-result>
+            """.trimIndent(),
+        )
+        IosFaultProcessor().process(output)
+        val phases = Json.readMap(output.resolve("capture_metadata.json"))["phases"] as List<*>
+        assertEquals(
+            listOf("Outer", "Inner", "Outer", "Rendering"),
+            phases.map { (it as Map<*, *>)["name"].toString().removePrefix("Launching - ") },
+        )
+        assertEquals(listOf(0.0, 1.0, 2.0, 7.0), phases.map { (it as Map<*, *>)["startMs"] })
+        assertEquals(listOf(1.0, 2.0, 5.0, 10.0), phases.map { (it as Map<*, *>)["endMs"] })
+    }
+
+    @Test
     fun `exclude the Simulator launcher address space only when its thread hands off to dyld`() {
         val app = Files.createDirectory(output.resolve("App.app"))
         val oldImage = Files.write(output.resolve("dyld_sim"), IosMachOTest.machoFixture())
