@@ -47,6 +47,7 @@ internal class AndroidFaultProcessor {
         val type: String?,
         val firstFrameEnd: Long,
         val endMarker: String,
+        val activityStart: Long? = null,
     ) {
         val duration: Long get() = end - start
     }
@@ -88,6 +89,7 @@ internal class AndroidFaultProcessor {
                 "duration_ns" to startup.duration,
                 "type" to startup.type,
                 "first_frame_ts_end" to startup.firstFrameEnd,
+                "activity_start_ts" to startup.activityStart,
                 "end_marker" to startup.endMarker,
             )
 
@@ -211,17 +213,20 @@ internal class AndroidFaultProcessor {
                 trace,
                 """
                 INCLUDE PERFETTO MODULE android.startup.startups;
-                SELECT startup_id, ts, ts_end, startup_type,
-                  (SELECT MIN(slice.ts)
-                   FROM slice
-                   JOIN thread_track ON thread_track.id = slice.track_id
-                   JOIN thread USING (utid)
-                   JOIN process USING (upid)
-                   JOIN android_startup_processes AS sp USING (upid)
-                   WHERE sp.startup_id = startup.startup_id AND process.pid = $pid
-                     AND thread.is_main_thread = 1 AND slice.name GLOB 'reportFullyDrawn*'
-                     AND slice.ts > startup.ts) AS fully_drawn_ts
-                FROM android_startups AS startup WHERE package = '$escaped' ORDER BY ts;
+                SELECT a.startup_id, a.ts, a.ts_end, a.startup_type,
+                  MIN(CASE WHEN m.name='activityStart' AND m.ts<a.ts_end THEN m.ts END) AS activity_ts,
+                  MIN(CASE WHEN m.name GLOB 'reportFullyDrawn*' AND m.ts>a.ts THEN m.ts END) AS fully_drawn_ts
+                FROM android_startups a
+                LEFT JOIN (
+                  SELECT sp.startup_id, slice.ts, slice.name FROM slice
+                  JOIN thread_track ON thread_track.id = slice.track_id
+                  JOIN thread USING (utid)
+                  JOIN process USING (upid)
+                  JOIN android_startup_processes AS sp USING (upid)
+                  WHERE process.pid = $pid AND thread.is_main_thread = 1
+                    AND (slice.name = 'activityStart' OR slice.name GLOB 'reportFullyDrawn*')
+                ) m ON m.startup_id = a.startup_id AND m.ts >= a.ts
+                WHERE a.package = '$escaped' GROUP BY a.startup_id, a.ts, a.ts_end, a.startup_type ORDER BY a.ts;
                 """.trimIndent(),
             )
         require(rows.size == 1) {
@@ -237,6 +242,7 @@ internal class AndroidFaultProcessor {
             type = row["startup_type"]?.takeUnless { it.isBlank() || it == "[NULL]" },
             firstFrameEnd = firstFrame,
             endMarker = if (fullyDrawn != null) "reportFullyDrawn" else "first_frame",
+            activityStart = row["activity_ts"]?.toLongOrNull(),
         )
     }
 

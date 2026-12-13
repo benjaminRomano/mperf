@@ -19,6 +19,7 @@ internal data class CpuSample(
     val count: Int,
     val firstMs: Double,
     val file: String? = null,
+    val phase: String? = null,
 ) {
     init {
         require(name.isNotBlank() && count > 0 && firstMs.isFinite() && firstMs >= 0)
@@ -50,6 +51,7 @@ internal data class StartupCapture(
     val metrics: Map<String, Double>,
     val pages: List<StartupPage>,
     val samples: List<CpuSample> = emptyList(),
+    val postLaunchWorkers: List<CpuSample> = emptyList(),
 ) {
     init {
         require(version == 1 && platform in setOf("android", "ios")) { "Unsupported startup capture" }
@@ -83,6 +85,28 @@ private fun Map<*, *>.rows(key: String) = (get(key) as? List<*>).orEmpty().filte
 private fun Map<*, *>.strings(key: String) = (get(key) as? List<*>).orEmpty().filterIsInstance<String>()
 
 private fun Map<*, *>.number(key: String) = get(key)?.toString()?.toDoubleOrNull()
+
+private fun Map<*, *>.firstSamplePhase(ms: Double): String? {
+    val startup = this["startup"] as? Map<*, *>
+    if (startup == null) {
+        return rows("phases")
+            .singleOrNull {
+                val start = it.number("startMs") ?: return@singleOrNull false
+                val end = it.number("endMs") ?: return@singleOrNull false
+                ms >= start && ms < end
+            }?.get("name") as? String
+    }
+    val start = startup.number("ts") ?: return null
+    val firstFrame = startup.number("first_frame_ts_end") ?: return null
+    val activity = startup.number("activity_start_ts")
+    val ts = start + ms * 1e6
+    return when {
+        activity != null && ts < activity -> "Application initialization"
+        ts < firstFrame -> if (activity == null) "Before first frame" else "First frame"
+        startup["end_marker"] == "reportFullyDrawn" -> "First frame to fully drawn"
+        else -> null
+    }
+}
 
 internal fun startupCapture(
     directory: Path,
@@ -126,7 +150,12 @@ internal fun startupCapture(
                     if (mainReads.isNotEmpty() && durations.size == mainReads.size) durations.sum() / 1000 else null,
                 )
             }.sortedBy { it.firstMs }
-    val samples = meta.rows("cpu_samples").map { Json.mapper.convertValue(it, CpuSample::class.java) }
+    val samples =
+        meta.rows("cpu_samples").map {
+            val frame = Json.mapper.convertValue(it, CpuSample::class.java)
+            frame.copy(phase = meta.firstSamplePhase(frame.firstMs))
+        }
+    val workers = meta.rows("post_launch_workers").map { Json.mapper.convertValue(it, CpuSample::class.java) }
     val metrics =
         buildMap {
             if (meta["cpu_sampling"] == true) put("namedFrames", samples.size.toDouble())
@@ -246,6 +275,7 @@ internal fun startupCapture(
         metrics,
         pages,
         samples,
+        workers,
     )
 }
 

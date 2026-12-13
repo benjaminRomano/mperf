@@ -6,6 +6,7 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StartupCaptureTest {
     @TempDir
@@ -69,6 +70,51 @@ class StartupCaptureTest {
         assertEquals(2.0, capture.metrics["appPageIns"])
         assertNull(group.pages.first().mainVmMs)
         assertNull(capture.metrics["mainIoWaitMs"])
+    }
+
+    @Test fun `assign CPU methods by first sample and keep later workers out of exports`() {
+        val frames =
+            listOf(1, 5, 10).map {
+                mapOf("name" to "app.Run.method$it", "firstMs" to it, "count" to 4)
+            }
+
+        fun capture(meta: Map<String, Any>) =
+            startupCapture(
+                dir,
+                mapOf(
+                    "pageSize" to 4096,
+                    "sources" to emptyMap<String, Any>(),
+                    "provenance" to meta + mapOf("cpu_samples" to frames),
+                ),
+            )
+        val android =
+            capture(
+                mapOf(
+                    "package" to "app",
+                    "startup" to
+                        mapOf(
+                            "ts" to 1000,
+                            "activity_start_ts" to 5001000,
+                            "first_frame_ts_end" to 10001000,
+                            "end_marker" to "reportFullyDrawn",
+                        ),
+                    "post_launch_workers" to listOf(mapOf("name" to "app.late", "firstMs" to 40, "count" to 5)),
+                ),
+            )
+        val group = analyzeStartup(listOf(android)).baseline
+        assertEquals(
+            listOf("Application initialization", "First frame", "First frame to fully drawn", "Worker after startup window"),
+            group.methods.map { it.phase },
+        )
+        assertTrue(group.rules.isEmpty())
+        val ios =
+            capture(
+                mapOf(
+                    "bundle_id" to "app",
+                    "phases" to listOf(mapOf("name" to "UIKit", "startMs" to 5, "endMs" to 10)),
+                ),
+            )
+        assertEquals(listOf(null, "UIKit", null), ios.samples.map { it.phase })
     }
 
     @Test fun `separate the first frame clock from system reads and main thread I O wait`() {

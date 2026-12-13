@@ -46,6 +46,7 @@ internal data class StartupGroup(
     val pages: List<PageFrequency>,
     val jumps: List<CodeJump>,
     val platform: String,
+    val methods: List<MethodPhase>,
     val rules: List<RuleEvidence> = startupRules(platform, pages),
 )
 
@@ -130,7 +131,7 @@ private fun summarize(
     metrics["codeJumps"] = distribution(jumps.map { it.size.toDouble() })
     metrics["jumpBytes"] = distribution(jumps.map { it.sumOf { jump -> jump.distanceBytes.toDouble() } })
     if (timings.isNotEmpty()) metrics["timingMs"] = distribution(timings)
-    return StartupGroup(runs.map { it.id }, binaries, metrics, pages, transitions, runs.first().platform)
+    return StartupGroup(runs.map { it.id }, binaries, metrics, pages, transitions, runs.first().platform, evidence.methodPhases(runs))
 }
 
 private fun cacheState(run: StartupCapture): String =

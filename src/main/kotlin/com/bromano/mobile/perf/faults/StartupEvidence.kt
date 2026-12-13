@@ -7,6 +7,7 @@ internal data class SampleHit(
     val launch: Int,
     val count: Int,
     val firstMs: Double,
+    val phase: String? = null,
 )
 
 internal data class SymbolEvidence(
@@ -88,6 +89,25 @@ internal class StartupEvidence(
         }
     }
 
+    fun methodPhases(runs: List<StartupCapture>): List<MethodPhase> {
+        val frames = mutableMapOf<Pair<String, FrameKey>, MutableList<SampleHit>>()
+        runs.forEachIndexed { index, run ->
+            fun record(
+                sample: CpuSample,
+                phase: String,
+            ) {
+                val key = FrameKey(if (platform == "ios") sample.file else sample.file?.substringAfterLast('/'), sample.name)
+                if (platform == "android" && key !in identities && !sample.name.startsWith(run.target + ".")) return
+                frames.getOrPut(phase to key) { mutableListOf() }.add(SampleHit(index + 1, sample.count, sample.firstMs))
+            }
+            run.samples.forEach { record(it, it.phase ?: "Startup · no phase marker") }
+            run.postLaunchWorkers.forEach { record(it, "Worker after startup window") }
+        }
+        return frames
+            .map { (key, hits) -> MethodPhase(key.first, key.second.name, key.second.image, hits) }
+            .sortedBy { it.firstMs }
+    }
+
     fun page(key: Pair<String, Long>): PageEvidence {
         val hits = mutableMapOf<CodeRange, MutableList<SampleHit>>()
         val matches = mutableSetOf<CodeRange>()
@@ -102,7 +122,9 @@ internal class StartupEvidence(
                 if (frame in ambiguous) continue
                 val sample = samples[i][frame] ?: continue
                 matches.add(range)
-                if (seen.add(frame)) hits.getOrPut(range) { mutableListOf() }.add(SampleHit(i + 1, sample.count, sample.firstMs))
+                if (seen.add(frame)) {
+                    hits.getOrPut(range) { mutableListOf() }.add(SampleHit(i + 1, sample.count, sample.firstMs, sample.phase))
+                }
             }
         }
         val symbols =
@@ -128,6 +150,15 @@ internal class StartupEvidence(
 }
 
 private val artRule = Regex("""SL[^\s;*?]+;->[^\s(*?]+\([^\s*?)]*\)[^\s*?]+""")
+
+internal data class MethodPhase(
+    val phase: String,
+    val name: String,
+    val image: String?,
+    val hits: List<SampleHit>,
+) {
+    val firstMs = distribution(hits.map { it.firstMs }).median
+}
 
 internal data class RuleEvidence(
     val image: String,
