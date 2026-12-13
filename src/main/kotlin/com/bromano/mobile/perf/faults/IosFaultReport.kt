@@ -28,6 +28,18 @@ internal class IosFaultReport(
         require(pageSize > 0 && pageSize and (pageSize - 1) == 0L) { "Capture has no valid page size" }
         val root = metadata["app_bundle_root"]?.toString().orEmpty().removeSuffix("/")
         val sources = linkedMapOf<String, MutableMap<String, Any?>>()
+        val targetPid = (metadata["target_pid"] as? Number)?.toLong()
+
+        fun Map<String, String>.targetTid(): Long? =
+            get("tid")?.toLongOrNull()?.takeIf { it > 0 && targetPid != null && get("pid")?.toLongOrNull() == targetPid }
+
+        val mainTid =
+            rows
+                .asSequence()
+                .filter { it["thread"]?.substringBefore(" (") == "Main Thread" }
+                .mapNotNull { it.targetTid() }
+                .distinct()
+                .singleOrNull()
         val events =
             rows
                 .map { row ->
@@ -64,7 +76,7 @@ internal class IosFaultReport(
                     val numericAddress = address.removePrefix("0x").toULong(16)
                     val time = row.getValue("time_since_first_fault_ms").toDouble()
                     require(time.isFinite() && time >= 0) { "Invalid fault timestamp" }
-                    mapOf(
+                    mutableMapOf<String, Any?>(
                         "id" to row.getValue("event_index").toInt(),
                         "time" to time,
                         "major" to (row["fault_class"] == "Major"),
@@ -105,7 +117,9 @@ internal class IosFaultReport(
                                 "Executing binary" to row["faulting_binary_path"],
                                 "VM operation duration (µs)" to row.getValue("duration_ns").toLong() / 1000.0,
                             ),
-                    )
+                    ).apply {
+                        if (mainTid != null) row.targetTid()?.let { put("mainThread", it == mainTid) }
+                    }
                 }.sortedWith(compareBy<Map<String, Any?>> { it["time"] as Double }.thenBy { it["id"] as Int })
         require(events.map { it["id"] }.distinct().size == events.size) { "Duplicate fault identifiers" }
         val boundariesPath = capture.resolve("binary_sections.json")

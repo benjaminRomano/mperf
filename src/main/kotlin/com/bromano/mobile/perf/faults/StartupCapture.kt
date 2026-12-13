@@ -33,6 +33,8 @@ internal data class StartupPage(
     val code: Boolean,
     val names: List<String>,
     val ranges: List<CodeRange>,
+    val mainReads: Int? = null,
+    val mainReadMs: Double? = null,
 )
 
 /** A compact, portable snapshot of the application pages, independent of raw trace formats. */
@@ -54,6 +56,8 @@ internal data class StartupCapture(
         require(target.isNotBlank() && id.isNotBlank() && pageSize > 0 && pageSize and (pageSize - 1) == 0L)
         require(pages.distinctBy { it.file to it.index }.size == pages.size) { "Duplicate page identity" }
         require(pages.all { it.index >= 0 && it.firstMs.isFinite() && it.firstMs >= 0 && it.reads >= 0 })
+        require(pages.all { it.mainReads == null || it.mainReads in 0..it.reads })
+        require(pages.all { it.mainReadMs == null || it.mainReadMs.isFinite() && it.mainReadMs >= 0 })
         require(metrics.values.all { it.isFinite() && it >= 0 })
     }
 
@@ -107,14 +111,19 @@ internal fun startupCapture(
                         Json.mapper.convertValue(it, CodeRange::class.java)
                     }
                 val names = hits.flatMap { it.strings("pageCode") + it.strings("code") }.distinct()
+                val reads = hits.filter { it["major"] == true }
+                val mainReads = reads.filter { it["mainThread"] == true }
+                val durations = mainReads.mapNotNull { (it["detail"] as? Map<*, *>)?.number("VM operation duration (µs)") }
                 StartupPage(
                     file,
                     (key.second as Number).toLong(),
                     hits.minOf { (it["time"] as Number).toDouble() },
-                    hits.count { it["major"] == true },
+                    reads.size,
                     names.isNotEmpty() || ranges.isNotEmpty() || hits.any { it["pageHasCode"] == true || it["isCode"] == true },
                     names,
                     ranges,
+                    mainReads.size.takeIf { hits.any { it["mainThread"] is Boolean } && reads.all { it["mainThread"] is Boolean } },
+                    if (mainReads.isNotEmpty() && durations.size == mainReads.size) durations.sum() / 1000 else null,
                 )
             }.sortedBy { it.firstMs }
     val samples = meta.rows("cpu_samples").map { Json.mapper.convertValue(it, CpuSample::class.java) }
@@ -125,6 +134,13 @@ internal fun startupCapture(
             put("pages", pages.size.toDouble())
             put("codePages", pages.count { it.code }.toDouble())
             put("appPageIns", pages.sumOf { it.reads }.toDouble())
+            if (pages.isNotEmpty() && pages.all { it.mainReads != null }) {
+                put("mainPageIns", pages.sumOf { requireNotNull(it.mainReads) }.toDouble())
+            }
+            val mainReads = pages.filter { (it.mainReads ?: 0) > 0 }
+            if (mainReads.isNotEmpty() && mainReads.all { it.mainReadMs != null }) {
+                put("mainVmMs", mainReads.sumOf { requireNotNull(it.mainReadMs) })
+            }
             put("totalPageIns", events.count { it["major"] == true }.toDouble())
             if (android) {
                 val verification = meta["cache_verification"] as? Map<*, *>
