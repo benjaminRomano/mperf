@@ -25,6 +25,9 @@ internal data class PageFrequency(
     val firstMs: Double,
     val names: List<String>,
     val evidence: PageEvidence,
+    val pageIns: Int,
+    val mainPageIns: Int?,
+    val mainVmMs: Double?,
 )
 
 internal data class CodeJump(
@@ -100,8 +103,15 @@ private fun summarize(
                     distribution(hits.map { it.firstMs }).median,
                     hits.flatMap { it.names }.distinct(),
                     evidence.page(key),
+                    hits.sumOf { it.reads },
+                    if (hits.all { it.mainReads != null }) hits.sumOf { requireNotNull(it.mainReads) } else null,
+                    hits.mapNotNull { it.mainReadMs }.takeIf { it.isNotEmpty() }?.sum(),
                 )
-            }.sortedWith(compareByDescending<PageFrequency> { it.launches }.thenBy { it.firstMs })
+            }.sortedWith(
+                compareByDescending<PageFrequency> { (it.mainPageIns ?: 0) > 0 }
+                    .thenByDescending { it.launches }
+                    .thenBy { it.firstMs },
+            )
     val jumps = runs.map { it.jumps() }
     val transitions =
         jumps
