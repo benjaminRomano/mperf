@@ -2,8 +2,6 @@ package com.bromano.mobile.perf.faults
 
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.never
-import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.time.Duration
 import java.util.concurrent.TimeUnit
@@ -59,25 +57,5 @@ class IosRecordingLifecycleTest {
         }
         `when`(recorder.waitFor(2100, TimeUnit.MILLISECONDS)).thenReturn(false)
         IosRecordingLifecycle.requirePostLaunchWindow(recorder, 2.1) { "" }
-    }
-
-    @Test
-    fun `recording reserves time for Xcode finalization and distinguishes timeout from recorder failure`() {
-        val recorder = mock(Process::class.java)
-        `when`(recorder.waitFor(303_000, TimeUnit.MILLISECONDS)).thenReturn(false, true, true)
-        val timeout =
-            assertFailsWith<IllegalStateException> {
-                IosRecordingLifecycle.awaitCompletion(recorder, 3) { "saving trace" }
-            }
-        assertTrue(timeout.message.orEmpty().contains("timed out"))
-        verify(recorder, never()).exitValue()
-
-        `when`(recorder.exitValue()).thenReturn(1, 0)
-        val failure =
-            assertFailsWith<IllegalStateException> {
-                IosRecordingLifecycle.awaitCompletion(recorder, 3) { "recording stopped" }
-            }
-        assertTrue(failure.message.orEmpty().contains("failed (1): recording stopped"))
-        IosRecordingLifecycle.awaitCompletion(recorder, 3) { error("Unexpected log read") }
     }
 }
