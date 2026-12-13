@@ -849,7 +849,7 @@ internal class IosFaultCollector(
                 "--input",
                 trace.toString(),
                 "--xpath",
-                "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"virtual-memory\"]",
+                "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"virtual-memory\" or @schema=\"life-cycle-period\"]",
                 "--output",
                 output.resolve("virtual-memory.xml").toString(),
             ),

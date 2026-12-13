@@ -42,6 +42,19 @@ internal class IosFaultProcessor {
         val children: MutableList<ElementNode> = mutableListOf(),
         val text: StringBuilder = StringBuilder(),
         var value: Any? = null,
+    ) {
+        fun child(tag: String): Any? = children.firstOrNull { it.tag == tag }?.value
+    }
+
+    private data class Trace(
+        val events: MutableList<Event> = mutableListOf(),
+        val periods: MutableList<ElementNode> = mutableListOf(),
+    )
+
+    private data class Phase(
+        val name: String,
+        val startMs: Double,
+        val endMs: Double,
     )
 
     private data class Event(
@@ -77,9 +90,11 @@ internal class IosFaultProcessor {
         val appBinaryName = metadata["app_binary_name"].toString()
         val explicitBundleRoot = normalizePosix(metadata["app_bundle_root"]?.toString().orEmpty())
         val analysisWindowMs = (metadata["settle_seconds"] as Number).toDouble() * 1_000.0
+        val trace = parse(vmPath, targetPid)
+        val appNames = setOf(appBinaryName, "$appBinaryName ($targetPid)")
         val parsed =
-            parse(vmPath, targetPid).filter { event ->
-                event.processName in setOf(appBinaryName, "$appBinaryName ($targetPid)") ||
+            trace.events.filter { event ->
+                event.processName in appNames ||
                     (event.processName.isBlank() && event.tagged.frames.any { pathWithin(it.binary.path, explicitBundleRoot) })
             }
         require(parsed.isNotEmpty()) { "No supported Virtual Memory fault rows were found for PID $targetPid" }
@@ -155,6 +170,7 @@ internal class IosFaultProcessor {
         Json.write(output.resolve("page_fault_stats.json"), stats)
         metadata["app_bundle_root"] = bundleRoot
         metadata["image_uuids"] = images.imageUuids
+        metadata["phases"] = launchPhases(trace.periods, appNames, first, analysisWindowMs)
         if (metadata["cpu_sampling"] == true) {
             val samples = iosCpuSamples(output, targetPid, first, analysisWindowMs, bundleRoot, images)
             metadata["cpu_samples"] = samples
@@ -183,16 +199,46 @@ internal class IosFaultProcessor {
         return if (prefix.any { it.binary.path.endsWith("/usr/libexec/xpcproxy_sim") }) start else 0
     }
 
+    private fun launchPhases(
+        rows: List<ElementNode>,
+        appNames: Set<String>,
+        firstNs: Long,
+        windowMs: Double,
+    ): List<Phase> {
+        val periods =
+            rows
+                .mapNotNull { row ->
+                    if ((row.child("process") as? ProcessInfo)?.name !in appNames) return@mapNotNull null
+                    val name = row.child("app-period") as? String ?: return@mapNotNull null
+                    if (name.substringBefore(" - ") !in setOf("Initializing", "Launching", "Exec")) return@mapNotNull null
+                    val start = row.child("start-time") as? Long ?: return@mapNotNull null
+                    // An open Instruments interval has UInt64.max for duration and no observed end.
+                    val duration = row.child("duration") as? Long ?: return@mapNotNull null
+                    if (duration <= 0 || duration > Long.MAX_VALUE - start) return@mapNotNull null
+                    val from = maxOf(0.0, (start - firstNs) / 1e6)
+                    val to = minOf(windowMs, (start + duration - firstNs) / 1e6)
+                    if (from < to) Phase(name, from, to) else null
+                }.distinct()
+        // Prefer the innermost observed period. Leave gaps and ambiguous overlaps unassigned.
+        val boundaries = periods.flatMap { listOf(it.startMs, it.endMs) }.distinct().sorted()
+        return boundaries.zipWithNext().mapNotNull { (start, end) ->
+            val covering = periods.filter { it.startMs <= start && it.endMs >= end }
+            val latest = covering.maxOfOrNull { it.startMs }
+            val earliest = covering.minOfOrNull { it.endMs }
+            covering.singleOrNull { it.startMs == latest && it.endMs == earliest }?.copy(startMs = start, endMs = end)
+        }
+    }
+
     private fun parse(
         path: Path,
         targetPid: Long,
-    ): List<Event> {
+    ): Trace {
         val factory = XMLInputFactory.newFactory()
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false)
         factory.setProperty("javax.xml.stream.isSupportingExternalEntities", false)
         val registry = HashMap<String, Any?>()
         val stack = ArrayDeque<ElementNode>()
-        val events = mutableListOf<Event>()
+        val trace = Trace()
         var sourceIndex = 0
         Files.newInputStream(path).use { input ->
             val reader = factory.createXMLStreamReader(input)
@@ -216,7 +262,13 @@ internal class IosFaultProcessor {
                         node.attributes["id"]?.let { registry["${node.tag}:$it"] = node.value }
                         if (node.tag == "row") {
                             sourceIndex++
-                            rowEvent(node, sourceIndex, targetPid)?.let(events::add)
+                            val process = node.child("process") as? ProcessInfo ?: continue
+                            if (process.pid != targetPid) continue
+                            if (node.child("app-period") != null) {
+                                trace.periods += node
+                            } else {
+                                node.rowEvent(sourceIndex, process)?.let(trace.events::add)
+                            }
                         } else {
                             stack.lastOrNull()?.children?.add(node)
                         }
@@ -224,7 +276,7 @@ internal class IosFaultProcessor {
                 }
             }
         }
-        return events
+        return trace
     }
 
     private fun resolve(
@@ -238,9 +290,9 @@ internal class IosFaultProcessor {
             "start-time", "duration", "address", "size-in-bytes", "tid", "pid" ->
                 node.text.toString().trim().toULongOrNull()?.let {
                     if (it <= Long.MAX_VALUE.toULong()) it.toLong() else it
-                } ?: 0L
+                }
 
-            "vm-op", "path" -> node.attributes["fmt"] ?: node.text.toString()
+            "vm-op", "path", "app-period" -> node.attributes["fmt"] ?: node.text.toString()
             "binary" ->
                 IosMachO.Binary(
                     name = node.attributes["name"].orEmpty(),
@@ -280,16 +332,12 @@ internal class IosFaultProcessor {
         }
     }
 
-    private fun rowEvent(
-        row: ElementNode,
+    private fun ElementNode.rowEvent(
         sourceIndex: Int,
-        targetPid: Long,
+        process: ProcessInfo,
     ): Event? {
-        fun child(tag: String): Any? = row.children.firstOrNull { it.tag == tag }?.value
-        val process = child("process") as? ProcessInfo ?: return null
-        if (process.pid != targetPid) return null
         val thread = child("thread") as? ThreadInfo
-        if (thread?.process?.pid != null && thread.process.pid != targetPid) return null
+        if (thread?.process?.pid != null && thread.process.pid != process.pid) return null
         val operation = child("vm-op")?.toString().orEmpty()
         val faultClass =
             when (operation) {
