@@ -6,6 +6,12 @@ superseded runs. Shared code, unfamiliar paths and unavailable base commits trig
 Use **CI - Build → Run workflow** to test both platforms on a branch before merging.
 The release workflow checks the exact main commit and runs any skipped device jobs before publishing.
 
+## Physical device checks
+
+[Check readiness and run the physical suite](device-readiness.md) on a selected Android device or
+iPhone from a local checkout. These commands require explicit device details and run outside normal CI.
+They are excluded from `scripts/test.sh all`.
+
 ## Manual compatibility checks
 
 Use **Actions → Device compatibility → Run workflow**. No schedule runs these tests.

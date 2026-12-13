@@ -37,3 +37,40 @@ hardware UDID. The phone must appear in Instruments and `devicectl` must be able
 Simulator VM recordings can include other processes on the Mac. Stock physical devices cannot
 confirm a cold app-file cache. Keep raw traces private. See the [startup guide](startup.md) for
 capture settings and the [test suites](testing.md) for local fixture checks.
+
+## Validate a physical device on demand
+
+Use a dedicated test device. These local commands start apps and keep sensitive traces on the host.
+They are separate from the normal test suites. Run them from a source checkout with JDK 21.
+
+### Android
+
+Supply the device's actual API level and kernel page size in bytes. The runner checks the device type,
+ABI and both page sizes before installing the fixture and benchmark APKs.
+
+```bash
+scripts/test-physical.sh android "$ANDROID_SERIAL" 37 4096 profilers
+```
+
+The `profilers` suite checks trace markers, target stacks on supported devices, method tracing, Simpleperf
+and a heap dump. It keeps traces under `build/integration-artifacts/android-run.*/` and discards the heap
+dump after validation. For a dedicated rooted device with the NDK installed on the host, select `faults`
+to check app-file eviction, I/O evidence and startup attribution. This may restart adb and drops the page
+cache on the device. Choose `compatibility` for both suites.
+
+### iPhone
+
+Use a paired iPhone with a development build installed. You need Xcode, jq and Python 3 on the Mac.
+Pass the exact bundle ID and executable name from the app's Info.plist. Close the app before starting.
+
+```bash
+scripts/test-physical.sh ios "$IOS_DEVICE_UDID" com.example.demo Demo cpu
+scripts/test-physical.sh ios "$IOS_DEVICE_UDID" com.example.demo Demo faults build/Demo.app
+```
+
+The default `cpu` check records six seconds of Time Profiler, converts the trace, then checks the
+recording's table of contents and sample stacks for the launched PID. The optional `faults` check
+terminates and relaunches the app to collect device-wide VM and CPU activity without cache changes.
+Supply the exact installed build's local `.app` for offline UUID matching. This step leaves the installed
+app in place. It requires app CPU samples, attributed pages and a generated report. If those signals
+are absent or the phone restricts recording, inspect the evidence under `artifacts/physical/`.
