@@ -172,7 +172,7 @@ internal class IosFaultProcessor {
         metadata["image_uuids"] = images.imageUuids
         metadata["phases"] = launchPhases(trace.periods, appNames, first, analysisWindowMs)
         if (metadata["cpu_sampling"] == true) {
-            val samples = iosCpuSamples(output, targetPid, first, analysisWindowMs, bundleRoot, images)
+            val samples = iosCpuSamples(output, targetPid, first, analysisWindowMs, images)
             metadata["cpu_samples"] = samples
             if (samples.isEmpty()) System.err.println("No matched app frames in the startup CPU profile")
         }

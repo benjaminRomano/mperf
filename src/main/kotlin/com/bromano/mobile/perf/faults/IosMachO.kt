@@ -34,7 +34,21 @@ internal object IosMachO {
         val sections: List<Section>,
         val segments: List<Segment>,
         val code: NavigableMap<Long, out List<String>>,
-    )
+    ) {
+        // Local symbols can repeat outside the faulted pages. Aliases at one start are unambiguous.
+        val ambiguousNames by lazy {
+            val starts = mutableMapOf<String, Long>()
+            buildSet {
+                for ((offset, names) in code) {
+                    for (name in names) {
+                        val key = name.removePrefix("_")
+                        val previous = starts.putIfAbsent(key, offset)
+                        if (previous != null && previous != offset) add(key)
+                    }
+                }
+            }
+        }
+    }
 
     data class Binary(
         val name: String = "",
@@ -300,12 +314,24 @@ internal object IosMachO {
             }
         }
 
+        private fun mapping(vm: Long): Mapping? = mappings.singleOrNull { vm >= it.start && vm - it.start < it.segment.size }
+
+        fun sampleFile(
+            address: ULong,
+            path: String,
+            uuid: String,
+            name: String,
+        ): String? {
+            if (bundleRoot.isBlank() || !path.startsWith("$bundleRoot/")) return null
+            val owner = mapping(address.toLong()) ?: return null
+            if (owner.file != path || !owner.image.uuid.equals(uuid, ignoreCase = true)) return null
+            if (name.isBlank() || name == "<unknown>" || name in owner.image.ambiguousNames) return null
+            return path.removePrefix("$bundleRoot/")
+        }
+
         fun resolve(address: ULong): Map<String, Any?> {
             val vm = address.toLong()
-            if (vm < 0) return emptyMap()
-            val (file, image, segment, start) =
-                mappings.singleOrNull { vm >= it.start && vm - it.start < it.segment.size }
-                    ?: return emptyMap()
+            val (file, image, segment, start) = mapping(vm) ?: return emptyMap()
             val delta = vm - start
             val unslid = segment.address + delta
             val section = image.sections.singleOrNull { unslid >= it.address && unslid - it.address < it.size }

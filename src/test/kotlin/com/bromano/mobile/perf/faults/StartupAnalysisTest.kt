@@ -130,6 +130,31 @@ internal class StartupAnalysisTest {
         assertEquals(listOf("_main"), Files.readAllLines(dir.resolve("order-1.txt")))
     }
 
+    @Test fun `exclude same-image duplicates from phases and exports but retain matching aliases`() {
+        val fixture = run("a", 0, 1)
+        val capture =
+            fixture.copy(
+                platform = "ios",
+                pages =
+                    listOf(
+                        fixture.pages[0].copy(file = "app", ranges = listOf(CodeRange("_helper", 10))),
+                        fixture.pages[1].copy(
+                            file = "app",
+                            ranges = listOf(CodeRange("_helper", 4200), CodeRange("_alias", 4200)),
+                        ),
+                    ),
+                samples =
+                    listOf(
+                        CpuSample("helper", 3, 0.1, "app", "Launch"),
+                        CpuSample("alias", 2, 0.2, "app", "Launch"),
+                        CpuSample("helper", 1, 0.3, "lib", "Launch"),
+                    ),
+            )
+        val group = analyzeStartup(listOf(capture)).baseline
+        assertEquals(listOf("app" to "alias", "lib" to "helper"), group.methods.map { it.image to it.name })
+        assertEquals("_alias", group.rules.single().rule)
+    }
+
     @Test fun `one method crossing a page boundary cannot inflate sample or launch counts`() {
         val range = CodeRange("method", 4000, 4400, "Lapp/A;->method()V")
         val run = run("a", 0, 1)
