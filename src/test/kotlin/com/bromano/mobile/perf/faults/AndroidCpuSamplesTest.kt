@@ -35,6 +35,24 @@ class AndroidCpuSamplesTest {
         assertTrue(warnings.any { "No named CPU stacks" in it.toString() })
     }
 
+    @Test fun `a successful replay clears only previous CPU diagnostics`(
+        @TempDir directory: Path,
+    ) {
+        val original = listOf("Perfetto ftrace warning", "CPU topology warning")
+        val metadata = mutableMapOf<String, Any?>("warnings" to original)
+        AndroidCpuSamples.export(metadata, 42, startup, lost = 11, skipped = 17) { error("read failed") }
+        assertEquals(6, (metadata["warnings"] as List<*>).size)
+
+        val path = directory.resolve("capture_metadata.json")
+        Json.write(path, metadata)
+        val replay = Json.readMap(path)
+        AndroidCpuSamples.export(replay, 42, startup, lost = 0) {
+            listOf(mapOf("symbol" to "app.load", "hits" to "1", "first_ns" to "150", "after_end" to "0"))
+        }
+        assertEquals(original, replay["warnings"])
+        assertEquals(1, (replay["cpu_samples"] as List<*>).size)
+    }
+
     private fun nativeSamples(
         directory: Path,
         tables: String,
