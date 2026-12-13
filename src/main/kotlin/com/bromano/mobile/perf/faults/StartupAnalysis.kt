@@ -56,6 +56,8 @@ internal data class StartupAnalysis(
     val warnings: List<String>,
     val exports: Map<String, String> = emptyMap(),
     val minimumLaunches: Int = 2,
+    val cacheState: String,
+    val alternatives: List<StartupAnalysis> = emptyList(),
 )
 
 private fun StartupCapture.jumps(): List<CodeJump> =
@@ -70,16 +72,21 @@ private fun StartupCapture.jumps(): List<CodeJump> =
         }
     }
 
-private fun summarize(
-    runs: List<StartupCapture>,
-    timings: List<Double>,
-): StartupGroup {
+private fun verifyBuild(runs: List<StartupCapture>): Map<String, String> {
     val binaries = mutableMapOf<String, String>()
     for (run in runs) {
         for ((file, hash) in run.binaries) {
             require((binaries.putIfAbsent(file, hash) ?: hash) == hash) { "Mixed builds for $file. Use --compare to separate them." }
         }
     }
+    return binaries
+}
+
+private fun summarize(
+    runs: List<StartupCapture>,
+    timings: List<Double>,
+): StartupGroup {
+    val binaries = verifyBuild(runs)
     val evidence = StartupEvidence(runs)
     val pages =
         runs
@@ -116,12 +123,20 @@ private fun summarize(
     return StartupGroup(runs.map { it.id }, binaries, metrics, pages, transitions, runs.first().platform)
 }
 
+private fun cacheState(run: StartupCapture): String =
+    when (run.metrics["residentPages"]) {
+        null -> "unknown"
+        0.0 -> "cold"
+        else -> "warm"
+    }
+
 internal fun analyzeStartup(
     baseline: List<StartupCapture>,
     candidate: List<StartupCapture> = emptyList(),
     allowIncomparable: Boolean = false,
     timings: List<Double> = emptyList(),
     comparisonTimings: List<Double> = emptyList(),
+    requestedCache: String? = null,
 ): StartupAnalysis {
     val first = baseline.first()
     val all = baseline + candidate
@@ -129,6 +144,45 @@ internal fun analyzeStartup(
     require(all.all { it.platform == first.platform && it.target == first.target && it.pageSize == first.pageSize }) {
         "Use the same platform, app and kernel page size"
     }
+    verifyBuild(baseline)
+    verifyBuild(candidate)
+    val left = baseline.groupBy(::cacheState)
+    val right = candidate.groupBy(::cacheState)
+    val states =
+        listOf("cold", "warm", "unknown").filter {
+            it in left && (right.isEmpty() || it in right) && (requestedCache == null || requestedCache == it)
+        }
+    require(states.isNotEmpty()) { "No matching pre-launch cache state. Baseline ${left.keys}, candidate ${right.keys}." }
+    val mixed = (left.keys + right.keys).size > 1
+    require(!mixed || requestedCache != null || (timings.isEmpty() && comparisonTimings.isEmpty())) {
+        "Specify --cache-state for the independent timings when launches have different cache states"
+    }
+    val reports =
+        states.map { state ->
+            val before = left.getValue(state)
+            val after = right[state].orEmpty()
+            val selected = before + after
+            val report = compareGroup(before, after, allowIncomparable, timings, comparisonTimings, state)
+            if (mixed) {
+                val message = "Using ${selected.size} of ${all.size} launches. Other cache states are excluded from these results."
+                report.copy(warnings = listOf(message) + report.warnings)
+            } else {
+                report
+            }
+        }
+    return reports.first().copy(alternatives = reports.drop(1))
+}
+
+private fun compareGroup(
+    baseline: List<StartupCapture>,
+    candidate: List<StartupCapture>,
+    allowIncomparable: Boolean,
+    timings: List<Double>,
+    comparisonTimings: List<Double>,
+    state: String,
+): StartupAnalysis {
+    val first = baseline.first()
+    val all = baseline + candidate
     val conflicts = all.flatMap { it.settings.keys }.distinct().filter { key -> all.any { it.settings[key] != first.settings[key] } }
     require(conflicts.isEmpty() || allowIncomparable) {
         "Different capture settings: ${conflicts.joinToString()}. Use --allow-incomparable for exploration."
@@ -159,7 +213,7 @@ internal fun analyzeStartup(
             .mapNotNull { (name, metric) ->
                 before.metrics[name]?.let { name to (metric.median - it.median) }
             }.toMap()
-    return StartupAnalysis(first.platform, first.target, first.pageSize, before, after, changes, warnings)
+    return StartupAnalysis(first.platform, first.target, first.pageSize, before, after, changes, warnings, cacheState = state)
 }
 
 internal fun loadLaunches(path: Path): List<StartupCapture> {

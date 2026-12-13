@@ -17,6 +17,13 @@ The default limit is zero resident pages. Shared APK mappings can leave some pag
 launches. Use `--max-resident-pages N` only if partially warm captures are acceptable. Check the
 residency range and warnings under **Measurements and I/O context** before comparing runs.
 
+Reports group launches by measured pre-launch residency. Cold means zero pages, partially warm means
+one or more, and unverified means there was no reliable count. The cache selector switches the entire
+report, including medians and recommendations. Comparisons require a common group, even when using
+`--allow-incomparable`. The first available common group in that order is the default export. Use
+`--cache-state cold`, `--cache-state warm` or `--cache-state unknown` to select explicitly. Select a group
+when supplying separate timing files for sessions with mixed cache states.
+
 For iOS, build an app for the selected Simulator and boot it in Xcode. This example installs the app and
 leaves the Mac's cache untouched. Storage activity reflects the host and the raw trace can include other
 processes. The default `auto` policy attempts a host-wide cache purge on Simulator.
