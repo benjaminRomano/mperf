@@ -60,6 +60,7 @@ internal class StartupCommand(
     private val compilation by option("--compilation", help = "Android compilation mode").choice("speed-profile", "as-is")
     private val settleMs by option("--settle-ms", help = "Android recording time after display in milliseconds")
     private val maxResidentPages by option("--max-resident-pages", help = "Android resident page limit before launch")
+    private val reboot by option("--reboot-before-collect", help = "Reboot the selected Android target before each fault recording").flag()
     private val reclaim by option("--reclaim-mapped-apks", help = "Request eviction of shared read-only APK mappings").flag()
     private val mapping by option("--mapping", help = "R8 or ProGuard mapping")
     private val symbols by option("--native-symbols", help = "Unstripped Android ELF or directory. Repeat as needed").multiple()
@@ -113,6 +114,7 @@ internal class StartupCommand(
             forward("--cache-policy", cachePolicy, !android && faults)
             forward("--settle-seconds", settleSeconds, !android && faults)
             dsyms.forEach { forward("--dsym", it, !android && faults) }
+            if (reboot && !(android && faults)) throw UsageError("--reboot-before-collect requires Android startup or io")
             if (reclaim && !(android && faults)) throw UsageError("--reclaim-mapped-apks requires Android startup or io")
             if (timing && !benchmark) throw UsageError("--timing requires an Android CPU or memory benchmark")
             if (cpuSamples != null && !faults) throw UsageError("Use --[no-]cpu-samples with startup or io")
@@ -123,6 +125,7 @@ internal class StartupCommand(
                 add("--no-open")
                 if (cpuSamples != false) add("--cpu-samples")
                 if (android && preset == "io") add("--io-evidence")
+                if (reboot) add("--reboot-before-collect")
                 if (reclaim) add("--reclaim-mapped-apks")
                 forward("--time-limit", seconds, !android)
             } else {

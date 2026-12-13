@@ -35,6 +35,7 @@
 | --compilation | (speed-profile\|as-is) | Android compilation mode |
 | --settle-ms | text | Android recording time after display in milliseconds |
 | --max-resident-pages | text | Android resident page limit before launch |
+| --reboot-before-collect |  | Reboot the selected Android target before each fault recording |
 | --reclaim-mapped-apks |  | Request eviction of shared read-only APK mappings |
 | --mapping | text | R8 or ProGuard mapping |
 | --native-symbols | text | Unstripped Android ELF or directory. Repeat as needed |
