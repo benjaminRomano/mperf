@@ -58,6 +58,7 @@
 | --allow-incomparable |  | Show differences in capture settings for exploratory comparisons |
 | --timings | path | Independent startup times in ms as a JSON array or AndroidX benchmark report |
 | --compare-timings | path | Independent candidate startup measurements in milliseconds |
+| --cache-state | (cold\|warm\|unknown) | Select a pre-launch cache group for analysis and export |
 | --out, -o | path | New directory for the analysis |
 | --help, -h |  | Show this message and exit |
 

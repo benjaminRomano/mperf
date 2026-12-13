@@ -162,8 +162,24 @@ internal class StartupAnalysisTest {
                 .getValue("residentPages")
                 .median,
         )
-        assertTrue(report.warnings.any { "1 of 3" in it })
-        assertTrue(report.warnings.any { "skipped" in it })
+        assertEquals(listOf("a", "b"), report.baseline.ids)
+        val other = report.alternatives.single()
+        assertEquals("warm", other.cacheState)
+        assertEquals(listOf("c"), other.baseline.ids)
+        assertTrue(other.warnings.any { "skipped" in it })
+        assertFailsWith<IllegalArgumentException> { analyzeStartup(listOf(cold), listOf(warm), allowIncomparable = true) }
+        assertFailsWith<IllegalArgumentException> { analyzeStartup(listOf(cold, warm), timings = listOf(5.0)) }
+        val selected = analyzeStartup(listOf(cold, warm), requestedCache = "warm", timings = listOf(42.0))
+        assertEquals("warm", selected.cacheState)
+        assertEquals(
+            42.0,
+            selected.baseline.metrics
+                .getValue("timingMs")
+                .median,
+        )
+        val comparison = analyzeStartup(listOf(cold, warm), listOf(warm.copy(id = "d")))
+        assertEquals("warm", comparison.cacheState)
+        assertEquals(0.0, comparison.medianChanges["residentPages"])
     }
 
     @Test fun `compare without devices and preserve existing output`(

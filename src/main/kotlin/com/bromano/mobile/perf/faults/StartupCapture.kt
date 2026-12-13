@@ -140,6 +140,11 @@ internal fun startupCapture(
                 val main = io.rows("blocking").filter { it["tid"] == meta["pid"].toString() && it["io_wait"] == "1" }
                 main.mapNotNull { it.number("startup_overlap_ns") }.takeIf { it.isNotEmpty() }?.let { put("mainIoWaitMs", it.sum() / 1e6) }
             } else {
+                val cache = meta["cache"] as? Map<*, *>
+                val beforeLaunch = cache?.get("residency_immediately_before_launch") as? Map<*, *>
+                if (cache?.get("prelaunch_inventory_changed") != true) {
+                    beforeLaunch?.number("resident_pages")?.let { put("residentPages", it) }
+                }
                 put(
                     "appCacheHits",
                     events

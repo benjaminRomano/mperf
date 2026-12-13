@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,19 +34,23 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
         .path(mustExist = true, canBeDir = false)
     private val comparisonTimings by option("--compare-timings", help = "Independent candidate startup measurements in milliseconds")
         .path(mustExist = true, canBeDir = false)
+    private val cache by option("--cache-state", help = "Select a pre-launch cache group for analysis and export")
+        .choice("cold", "warm", "unknown")
     private val output by option("-o", "--out", help = "New directory for the analysis").path(canBeFile = false)
 
     override fun run() {
         if (singletons && !export) throw UsageError("--include-singletons requires --export")
         if (comparisonTimings != null && compare.isEmpty()) throw UsageError("--compare-timings needs --compare")
+        val ids = mutableListOf<String>()
         val result =
             try {
                 analyzeStartup(
-                    captures.flatMap(::loadLaunches),
+                    captures.flatMap(::loadLaunches).also { runs -> runs.mapTo(ids) { it.id } },
                     compare.flatMap(::loadLaunches),
                     allow,
                     readTimings(timings),
                     readTimings(comparisonTimings),
+                    cache,
                 )
             } catch (e: Exception) {
                 throw UsageError(e.message ?: "Cannot read startup capture")
@@ -73,13 +78,18 @@ internal class AnalyzeCommand : CliktCommand("analyze") {
         val local = captures.singleOrNull()?.absoluteNormalized() == dir.parent && compare.isEmpty()
         val links =
             if (local) {
-                (1..result.baseline.ids.size)
-                    .map { "../run-${it.toString().padStart(2, '0')}/report.html" }
-                    .filter { Files.isRegularFile(dir.resolve(it)) }
+                ids
+                    .mapIndexed { index, id -> id to "../run-${(index + 1).toString().padStart(2, '0')}/report.html" }
+                    .filter { Files.isRegularFile(dir.resolve(it.second)) }
+                    .toMap()
             } else {
-                emptyList()
+                emptyMap()
             }
-        Files.writeString(summary, template.replace("__LINKS__", Json.mapper.writeValueAsString(links)).replace("__DATA__", data))
+        Files.writeString(
+            summary,
+            template.replace("__LINKS__", Json.mapper.writeValueAsString(links).replace("<", "\\u003c")).replace("__DATA__", data),
+        )
+        echo("Pre-launch cache group ${result.cacheState}. Other groups ${result.alternatives.map { it.cacheState }}")
         echo("${result.target} · ${result.baseline.ids.size} baseline and ${result.candidate?.ids?.size ?: 0} candidate launches")
         for ((key, value) in result.baseline.metrics) {
             val change = result.medianChanges[key]?.let { ", change %+.3f".format(Locale.ROOT, it) }.orEmpty()

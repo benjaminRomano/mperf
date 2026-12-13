@@ -71,6 +71,7 @@ td small { display:block }
 <main>
 <header><div class="actions" style="margin:0"><strong class="logo">mperf</strong> / Startup analysis</div><a href="analysis.json">Analysis JSON</a></header>
 <div class="headline"><div class="eyebrow" id="platform"></div><h1 id="title"></h1><div class="meta" id="context"></div></div>
+<div id="cache" class="actions"></div>
 <div id="stats" class="grid"></div>
 <div id="notes"></div>
 <details class="panel" id="metrics"><summary>Measurements and I/O context</summary>
@@ -92,7 +93,11 @@ td small { display:block }
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const el = id => document.getElementById(id)
-const report = JSON.parse(el('data').textContent)
+const primary = JSON.parse(el('data').textContent)
+const reports = [primary, ...primary.alternatives]
+const report = reports.find(r => '#'+r.cacheState === location.hash) || primary
+const cacheNames = {cold:'Cold', warm:'Partially warm', unknown:'Unverified'}
+window.addEventListener('hashchange', () => location.reload())
 const {platform, target, pageSize, baseline, candidate, medianChanges} = report
 const fmt = n => n.toLocaleString('en-US', {maximumFractionDigits:2})
 const bytes = n => n >= 1048576 ? fmt(n/1048576)+' MiB' : fmt(n/1024)+' KiB'
@@ -115,6 +120,12 @@ const units = (key,n) => key.endsWith('Bytes') ? bytes(n) : fmt(n)+(key.endsWith
 const change = key => {
   const d = medianChanges[key]
   return d === undefined ? '—' : (d > 0 ? '+' : d < 0 ? '−' : '') + units(key,Math.abs(d))
+}
+node(el('cache'),'strong','Pre-launch cache')
+for (const r of reports) {
+  const button = node(el('cache'),'button',cacheNames[r.cacheState]+' · '+(r.baseline.ids.length+(r.candidate?.ids.length || 0)))
+  button.setAttribute('aria-pressed',r===report)
+  button.onclick = () => { location.hash = r.cacheState }
 }
 el('title').textContent = target.replaceAll('.', '.\u200b')
 document.title = target + ' · Startup analysis'
@@ -153,7 +164,10 @@ function link(path,label) {
   a.href = path
 }
 for (const [image,file] of Object.entries(report.exports)) link(file,image+' · '+file)
-for (const path of __LINKS__) link(path,path.split('/')[1]+' details')
+const links = __LINKS__
+baseline.ids.forEach((id,i) => {
+  if (Object.hasOwn(links,id)) link(links[id],'Launch '+(i+1)+' · '+links[id].split('/')[1])
+})
 let active = group, pair, pageLimit = 40
 function sampleLabel(p) {
   if (p?.evidence.sampled.length) return 'Sampled · '+p.evidence.sampled[0].name
