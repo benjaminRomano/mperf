@@ -116,6 +116,9 @@ private fun summarize(
             .flatMap { it.pages }
             .groupBy { it.file to it.index }
             .map { (key, hits) ->
+                val known = hits.all { it.mainReads != null }
+                val mainReads = hits.filter { (it.mainReads ?: 0) > 0 }
+                val durations = mainReads.mapNotNull { it.mainReadMs }
                 PageFrequency(
                     key.first,
                     key.second,
@@ -124,8 +127,8 @@ private fun summarize(
                     hits.flatMap { it.names }.distinct(),
                     evidence.page(key),
                     hits.sumOf { it.reads },
-                    if (hits.all { it.mainReads != null }) hits.sumOf { requireNotNull(it.mainReads) } else null,
-                    hits.mapNotNull { it.mainReadMs }.takeIf { it.isNotEmpty() }?.sum(),
+                    if (known) hits.sumOf { requireNotNull(it.mainReads) } else null,
+                    if (known && durations.isNotEmpty() && durations.size == mainReads.size) durations.sum() else null,
                 )
             }.sortedWith(
                 compareByDescending<PageFrequency> { (it.mainPageIns ?: 0) > 0 }
