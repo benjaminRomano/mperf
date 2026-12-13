@@ -1,0 +1,21 @@
+<trace-query-result>
+  <node>
+    <schema name="time-profile"/>
+    <row>
+      <sample-time>2000000</sample-time>
+      <thread id="1"><tid>5</tid><process><pid>42</pid></process></thread>
+      <tagged-backtrace>
+        <backtrace id="2">
+          <frame name="work" addr="0x105">
+            <binary path="/Fixture" arch="arm64" UUID="abc" load-addr="0x100"/>
+          </frame>
+        </backtrace>
+      </tagged-backtrace>
+    </row>
+    <row>
+      <sample-time>3000000</sample-time>
+      <thread ref="1"/>
+      <backtrace ref="2"/>
+    </row>
+  </node>
+</trace-query-result>

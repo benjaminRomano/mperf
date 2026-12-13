@@ -1,5 +1,6 @@
 package com.bromano.mobile.perf.faults
 
+import com.bromano.mobile.perf.profilers.instruments.InstrumentsXml.Binary
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -49,14 +50,6 @@ internal object IosMachO {
             }
         }
     }
-
-    data class Binary(
-        val name: String = "",
-        val path: String = "",
-        val uuid: String = "",
-        val arch: String = "",
-        val loadAddress: String = "",
-    )
 
     fun parse(
         data: ByteArray,
