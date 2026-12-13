@@ -88,6 +88,7 @@ internal class StartupAnalysisTest {
         val group = analyzeStartup(listOf(a, b, c)).baseline
         val page = group.pages.single().evidence
         assertEquals(604L, page.sampledBytes)
+        assertEquals(PackingEstimate(1, 604, 1), group.packing["base.apk"])
         assertEquals(listOf(1, 2), page.sampled.map { it.launches })
         assertEquals(listOf(3L, 3L), page.sampled.map { it.samples })
         exportSuggestions(dir, group)
@@ -123,6 +124,7 @@ internal class StartupAnalysisTest {
                 .single()
                 .evidence.sampledBytes,
         )
+        assertTrue(group.packing.isEmpty())
         assertTrue(exportSuggestions(dir, group).isEmpty())
         assertEquals(mapOf("app" to "order-1.txt"), exportSuggestions(dir, group, minimumLaunches = 1))
         assertEquals(listOf("_main"), Files.readAllLines(dir.resolve("order-1.txt")))
@@ -136,10 +138,27 @@ internal class StartupAnalysisTest {
                 pages = run.pages.map { it.copy(ranges = listOf(range)) },
                 samples = listOf(CpuSample("app.A.method", 20, 5.0)),
             )
-        val rule = analyzeStartup(listOf(capture)).baseline.rules.single()
+        val group = analyzeStartup(listOf(capture)).baseline
+        assertEquals(PackingEstimate(2, 400, 1), group.packing["base.apk"])
+        val rule = group.rules.single()
         assertEquals(1, rule.launches)
         assertEquals(20L, rule.samples)
         assertEquals(mapOf("base.apk" to listOf(0L, 1L)), rule.locations)
+    }
+
+    @Test fun `pack only matched ranges within each file and round up to whole pages`() {
+        val original = run("a", 0, 1, 2)
+        val range = CodeRange("alpha", 0, 4097, "Lapp/A;->alpha()V")
+        val pages =
+            original.pages.map { page ->
+                val method = if (page.index == 2L) CodeRange("beta", 8200, 8300, "Lapp/A;->beta()V") else range
+                page.copy(ranges = listOf(method))
+            }
+        val other = pages.first().copy(file = "base.vdex")
+        val run = original.copy(pages = pages + other, samples = listOf(CpuSample("app.A.alpha", 2, 4.0)))
+        val packing = analyzeStartup(listOf(run)).baseline.packing
+        assertEquals(PackingEstimate(2, 4097, 2), packing["base.apk"])
+        assertEquals(PackingEstimate(1, 4096, 1), packing["base.vdex"])
     }
 
     @Test fun `read clean AndroidX timing runs and reject an ambiguous benchmark report`(
