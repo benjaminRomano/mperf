@@ -490,7 +490,7 @@ the measured average from 3,912.775 ms/op to 2,005.120 ms/op (48.8%). Treat loca
 
 ### Test suites
 
-Run `scripts/test.sh host` for JVM, JavaScript, installer and lint checks. Use a dedicated booted emulator
+Run `scripts/test.sh host` for JVM, JavaScript, Python, installer and lint checks. Use a dedicated booted emulator
 for Android. The runner verifies the serial and installs both fixture APKs. Set `IOS_SIMULATOR_UDID` to
 select an available iPhone simulator or let the iOS fixture choose one. Live tests run on every invocation.
 
