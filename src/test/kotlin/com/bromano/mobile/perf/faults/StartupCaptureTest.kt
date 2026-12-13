@@ -44,6 +44,22 @@ class StartupCaptureTest {
         assertEquals(1.0, capture.metrics["appCacheHits"])
         assertEquals(1.0, capture.metrics["mainPageIns"])
         assertEquals(0.25, capture.metrics["mainVmMs"])
+        val missing = capture.pages.single().copy(mainReadMs = null)
+        val other = capture.copy(id = "another", pages = listOf(missing))
+        assertNull(
+            analyzeStartup(listOf(capture, other))
+                .baseline.pages
+                .single()
+                .mainVmMs,
+        )
+        val idle = other.copy(pages = listOf(missing.copy(mainReads = 0)))
+        assertEquals(
+            0.25,
+            analyzeStartup(listOf(capture, idle))
+                .baseline.pages
+                .single()
+                .mainVmMs,
+        )
         assertNull(capture.metrics["startupMs"])
         assertNull(capture.metrics["mainIoWaitMs"])
         assertFailsWith<IllegalArgumentException> { capture.copy(version = 9) }
