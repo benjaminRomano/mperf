@@ -2,6 +2,7 @@ package com.bromano.mobile.perf.integration
 
 import com.bromano.mobile.perf.faults.Json
 import com.bromano.mobile.perf.gecko.InstrumentsConverter
+import com.bromano.mobile.perf.gecko.InstrumentsParser
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfiler
 import com.bromano.mobile.perf.profilers.instruments.InstrumentsProfilerOptions
 import com.bromano.mobile.perf.utils.ShellExecutor
@@ -15,10 +16,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import javax.xml.xpath.XPathFactory
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeBytes
 import kotlin.math.abs
@@ -46,8 +46,8 @@ class IosProfilerIntegrationTest {
             val timeProfilerOptions = InstrumentsProfilerOptions(timeLimit = "2s")
             InstrumentsProfiler(xcodeUtils, timeProfilerOptions)
                 .execute(FIXTURE_BUNDLE_ID, launchTrace)
-            assertTraceCreated(launchTrace, "time-profile")
             val launchProcessId = requireNotNull(xcodeUtils.lastRecordedProcessId)
+            assertTraceTarget(launchTrace, launchProcessId, "time-profile")
 
             val attachPid = requireNotNull(xcodeUtils.launchApp(FIXTURE_BUNDLE_ID))
             assertTrue(xcodeUtils.isAppRunning(FIXTURE_BUNDLE_ID))
@@ -61,8 +61,8 @@ class IosProfilerIntegrationTest {
             InstrumentsProfiler(xcodeUtils, signpostOptions)
                 .execute(FIXTURE_BUNDLE_ID, attachTrace)
             assertEquals(attachPid, xcodeUtils.lastRecordedProcessId)
-            assertTraceCreated(attachTrace, "os-signpost")
-            assertFixtureSignpostsEmitted(deviceId, launchProcessId)
+            assertTraceTarget(attachTrace, attachPid, "os-signpost")
+            assertFixtureSignposts(attachTrace)
 
             val profile =
                 InstrumentsConverter.convert(
@@ -263,37 +263,24 @@ class IosProfilerIntegrationTest {
         return device["udid"].asString to (device["state"].asString == "Booted")
     }
 
-    private fun assertTraceCreated(
+    private fun assertTraceTarget(
         path: Path,
+        pid: Long,
         requiredSchema: String,
     ) {
-        assertTrue(path.exists() && path.isDirectory(), "expected Instruments trace directory at $path")
-        assertTrue(path.listDirectoryEntries().isNotEmpty(), "expected non-empty Instruments trace at $path")
-        val toc =
-            shell.runCommand(
-                "xcrun xctrace export --input ${shellQuote(path.toString())} --toc",
-                redirectOutput = ProcessBuilder.Redirect.PIPE,
-                redirectError = ProcessBuilder.Redirect.PIPE,
-            )
+        val toc = InstrumentsParser.exportXCTraceXml(path, "--toc")
+        val target = "/trace-toc/run/info/target/process[@type='attached']/@pid"
+        val attachedPid = XPathFactory.newInstance().newXPath().evaluate(target, InstrumentsParser.processXCTraceOutput(toc))
+        assertEquals(pid.toString(), attachedPid, "Expected a process-specific Instruments recording")
         assertTrue(toc.contains("schema=\"$requiredSchema\""), "trace should include the $requiredSchema schema")
     }
 
-    private fun assertFixtureSignpostsEmitted(
-        deviceId: String,
-        processId: Long,
-    ) {
-        val predicate = "subsystem == \"$FIXTURE_BUNDLE_ID\" AND processID == $processId"
+    private fun assertFixtureSignposts(trace: Path) {
         val signposts =
-            shell.runCommand(
-                "xcrun simctl spawn ${shellQuote(deviceId)} log show --last 2m --style compact --info --debug " +
-                    "--signpost --predicate ${shellQuote(predicate)}",
-                redirectOutput = ProcessBuilder.Redirect.PIPE,
-                redirectError = ProcessBuilder.Redirect.PIPE,
-            )
+            InstrumentsParser.exportXCTraceXml(trace, "--xpath", "/trace-toc/run/data/table[@schema='os-signpost']")
         assertTrue(
             signposts.contains("mperf.fixture.workload") && signposts.contains("mperf.fixture.checkpoint"),
-            "trace should include the fixture workload interval and checkpoint signposts; " +
-                "export excerpt: ${signposts.take(2_000)}",
+            "Missing fixture signposts in $trace. Export excerpt: ${signposts.take(2_000)}",
         )
     }
 

@@ -382,11 +382,12 @@ Only booted simulators are offered by the interactive device picker. Boot a simu
 `xcrun simctl boot <UDID>`. If multiple Xcode installations are present, select the intended one with
 `sudo xcode-select --switch /Applications/Xcode.app`. Only the full Xcode app includes `xctrace`.
 
-Recent Xcode releases do not reliably accept a simulator process as an `xctrace` target. For simulator collection,
-`mperf` therefore launches or finds the requested app, records host processes as a compatibility fallback, and emits
-a warning. Converted Firefox Profiler and Perfetto output is filtered to the selected app PID. The raw `.trace` still
-contains other host processes, can be substantially larger, and should be treated as host-wide diagnostic data.
-Physical-device collection remains target-scoped. Choose a fresh output path for each recording. The CLI preserves existing traces.
+On Simulator, `iperf start` finds or launches the requested app with `simctl` and attaches Instruments to its PID on
+the selected Simulator. Recording starts after launch. Use `mperf startup` to include launch faults. That workflow
+starts a system-wide VM trace before launching the app and filters the analysis by PID. Keep raw traces private.
+
+Choose a fresh output path for each recording. A failed recording may leave a partial trace for diagnosis.
+The CLI preserves existing traces and does not replay the workload automatically.
 
 Use `iperf convert` to convert a saved Instruments trace into a Gecko profile for Firefox Profiler.
 
