@@ -1,10 +1,6 @@
 package com.bromano.mobile.perf.gecko
 
-import com.bromano.mobile.perf.utils.Shell
-import com.bromano.mobile.perf.utils.ShellCommandException
-import com.bromano.mobile.perf.utils.ShellExecutor
-import com.bromano.mobile.perf.utils.shellQuote
-import com.bromano.mobile.perf.utils.withRetry
+import com.bromano.mobile.perf.utils.XcTrace
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -20,10 +16,6 @@ const val TIME_PROFILE_SCHEMA = "time-profile"
 const val VIRTUAL_MEMORY_SCHEMA = "virtual-memory"
 private const val THREAD_STATE_SCHEMA = "thread-state"
 const val SYSCALL_SCHEMA = "syscall"
-
-// SIGSEGV exit code. XCTrace can transiently fail with this exit code
-private const val SIGSEGV_EXIT_CODE = 139
-private const val XCTRACE_RETRY_DELAY_MS = 500L
 
 /**
  * ThreadDescription contains a thread name and ID to identify
@@ -113,7 +105,9 @@ object InstrumentsParser {
         processId: Long? = null,
     ): InstrumentsTraceData {
         val predicate = conversionSchemas.joinToString(" or ") { "@schema=\"$it\"" }
-        return parseTraceData(queryXCTrace(input, "/trace-toc[1]/run[$runNum]/data[1]/table[$predicate]"), processId)
+        return XcTrace.withExport(input, "/trace-toc[1]/run[$runNum]/data[1]/table[$predicate]") {
+            parseTraceData(processXCTraceOutput(Files.readString(it)), processId)
+        }
     }
 
     internal fun parseTraceData(
@@ -220,59 +214,7 @@ object InstrumentsParser {
         return generateSequence { item(index++) }
     }
 
-    /**
-     * Run a xpath query against a xctrace file and return an XML Document
-     */
-    private fun queryXCTrace(
-        input: Path,
-        xpath: String,
-    ): Document = processXCTraceOutput(exportXCTraceXml(input, "--xpath", xpath))
-
-    /**
-     * Get the Table of Contents
-     *
-     * Note: It doesn't seem possible to use `--xpath` to query the TOC
-     */
-    private fun queryXCTraceTOC(input: Path): Document = processXCTraceOutput(exportXCTraceXml(input, "--toc"))
-
-    internal fun exportXCTraceXml(
-        input: Path,
-        selector: String,
-        selectorValue: String? = null,
-        shell: Shell = ShellExecutor(),
-        temporaryFile: () -> Path = { Files.createTempFile("mperf-xctrace-export-", ".xml") },
-    ): String {
-        require(
-            (selector == "--toc" && selectorValue == null) ||
-                (selector == "--xpath" && selectorValue != null),
-        ) { "xctrace export requires --toc or --xpath with an expression" }
-
-        val output = temporaryFile()
-        return try {
-            withRetry(
-                delayMillis = XCTRACE_RETRY_DELAY_MS,
-                shouldRetry = { (it as? ShellCommandException)?.exitCode == SIGSEGV_EXIT_CODE },
-            ) {
-                Files.deleteIfExists(output)
-                val command =
-                    buildList {
-                        addAll(listOf("xcrun", "xctrace", "export", "--input", input.toString(), selector))
-                        selectorValue?.let(::add)
-                        addAll(listOf("--output", output.toString()))
-                    }.joinToString(" ") { shellQuote(it) }
-                shell.runCommand(
-                    command,
-                    redirectOutput = ProcessBuilder.Redirect.PIPE,
-                    redirectError = ProcessBuilder.Redirect.PIPE,
-                    shell = true,
-                )
-            }
-            require(Files.isRegularFile(output)) { "xctrace did not create XML output at $output" }
-            Files.readString(output)
-        } finally {
-            Files.deleteIfExists(output)
-        }
-    }
+    internal fun queryXCTraceTOC(input: Path): Document = XcTrace.withExport(input) { processXCTraceOutput(Files.readString(it)) }
 
     internal fun processXCTraceOutput(xmlStr: String): Document {
         require(xmlStr.isNotBlank()) { "xctrace returned empty XML output" }
