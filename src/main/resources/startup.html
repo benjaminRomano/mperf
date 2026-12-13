@@ -38,6 +38,15 @@ input[type=search] { flex:1; min-width:145px }
 input[type=checkbox] { accent-color:var(--teal); vertical-align:middle }
 details { border-top:1px solid var(--line); margin-top:12px; padding-top:12px }
 summary { font-weight:600 }
+.image { margin-top:15px }
+.image .row { font-size:14px; gap:2px 12px }
+.strip { display:grid; gap:1px; background:#fff; margin:5px 0 2px }
+.strip>* { height:26px; background:#e8edf0; padding:0; border:0; border-radius:2px }
+.strip button { background:var(--shade); box-shadow:inset 0 -5px var(--mark,transparent) }
+.strip button:hover,.strip button:focus-visible { outline:2px solid #152b38; z-index:1 }
+.urgent { --mark:#d77912 }
+.key { display:inline-block; margin:0 3px 0 7px; height:10px; width:12px; border-radius:2px }
+.sparse { background:#fff1d8; color:#844912 }
 .jump { display:grid; grid-template-columns:150px minmax(0,1fr) auto; width:100%; align-items:center; text-align:left;
 gap:18px; padding:13px 0; border:0; border-radius:0; border-top:1px solid var(--line) }
 .jump span,.page span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
@@ -80,12 +89,20 @@ td small { display:block }
 <p id="caveat"></p>
 </details>
 <div id="switch" class="actions"></div>
-<section><h2>Code layout</h2>
+<section><div class="row"><h2>File layout</h2>
+<small><i class="key" style="background:#e8edf0"></i>Untouched
+<i class="key" style="background:linear-gradient(90deg,#8bd5bf,#00675f)"></i>Frequency
+<i class="key" style="background:#d77912"></i>Main thread</small></div>
+<p>Each strip runs from page zero to the last page observed for that file. Select a segment to inspect touched pages.</p>
+<div id="files"></div>
+<p id="packingNote" class="meta">The ideal fit packs matched method ranges together. Alignment, other code and data can require more pages.</p>
+</section>
+<section><h2>Code region jumps</h2>
 <p>Consecutive first touches across separate regions of the same file, ranked by repeat count and time between touches. Select a pair to inspect its pages.</p>
 <div id="jumps"></div></section>
 <section id="pages"><div class="row"><h2>Page evidence</h2><small id="count" aria-live="polite"></small></div>
-<div class="actions"><input aria-label="Find a file, symbol or page" type="search" id="search" placeholder="Find a file, symbol or page"><label><input id="samples" type="checkbox"> Sampled code only</label><button id="clear">Reset</button></div>
-<p>Expand a page to inspect its code. Times are relative to the start of each recording window.</p>
+<div class="actions"><input aria-label="Find a file, symbol or page" type="search" id="search" placeholder="Find a file, symbol or page"><label><input id="samples" type="checkbox"> Sampled code</label><label><input id="mainReads" type="checkbox"> Main thread reads</label><button id="clear">Reset</button></div>
+<p>Pages with main thread reads appear first. Times show the median first touch. Amber tags mark matched ranges covering less than 25% of a page.</p>
 <div id="results"></div>
 </section>
 <div class="actions" id="links"></div>
@@ -114,7 +131,8 @@ const metricLabels = {
   codeJumps:'Code region jumps', jumpBytes:'Jump distance', namedFrames:'Named CPU frames',
   residentPages:'Pre-launch resident pages', cpuLostRecords:'Device CPU records lost', cpuSkippedSamples:'Device CPU samples skipped',
   appCacheHits:'App cache hits', cachePages:'Cache insertions', systemReadBytes:'System read requests',
-  mainIoWaitMs:'Main thread I/O wait', totalPageIns:platform === 'ios' ? 'All page-ins' : 'All major faults'
+  mainPageIns:platform === 'ios' ? 'Main thread app page-ins' : 'Main thread app major faults',
+  mainVmMs:'Main thread app page-in duration', mainIoWaitMs:'Main thread I/O wait', totalPageIns:platform === 'ios' ? 'All page-ins' : 'All major faults'
 }
 const units = (key,n) => key.endsWith('Bytes') ? bytes(n) : fmt(n)+(key.endsWith('Ms') ? ' ms' : '')
 const change = key => {
@@ -135,7 +153,7 @@ el('context').textContent = (candidate ? baseline.ids.length+' baseline · '+can
 el('notes').textContent = report.warnings.join(' ')
 const group = candidate || baseline
 if (candidate) el('context').textContent += ' for candidate with changes from baseline'
-const topKeys = ['timingMs','startupMs','pages','codePages','appPageIns','codeJumps'].filter(k => group.metrics[k])
+const topKeys = ['timingMs','startupMs','mainPageIns','codePages','pages','appPageIns','codeJumps'].filter(k => group.metrics[k])
 for (const key of topKeys.slice(0,4)) {
   const card = node(el('stats'),'div',undefined,'stat')
   const m = group.metrics[key]
@@ -157,7 +175,7 @@ for (const [key,label] of Object.entries(metricLabels)) {
   if (candidate) node(row,'td',change(key))
 }
 el('caveat').textContent = platform === 'android'
-  ? 'Major faults can block on I/O. Cache insertions can include read-ahead. Device-wide reads include other processes. Jump distance describes file layout only.'
+  ? 'Main thread wait covers the whole window. Major faults can block on I/O. Cache insertions can include read-ahead. Device-wide reads include other processes. Jump distance describes file layout only.'
   : 'Page-ins and cache hits describe VM activity. They cannot establish physical disk bytes. Jump distance describes file layout only.'
 function link(path,label) {
   const a = node(el('links'),'a',label)
@@ -168,7 +186,54 @@ const links = __LINKS__
 baseline.ids.forEach((id,i) => {
   if (Object.hasOwn(links,id)) link(links[id],'Launch '+(i+1)+' · '+links[id].split('/')[1])
 })
-let active = group, pair, pageLimit = 40
+let active = group, selection, pageLimit = 40
+function inspect(pages) {
+  reset(new Set(pages))
+  el('pages').scrollIntoView()
+  el('results').querySelector('summary')?.focus({preventScroll:true})
+}
+const extent = new Map()
+for (const side of candidate ? [baseline,candidate] : [baseline]) {
+  for (const p of side.pages) extent.set(p.file, Math.max(extent.get(p.file) || 0, p.page + 1))
+}
+function fileMap() {
+  const area = el('files')
+  area.replaceChildren()
+  const files = new Map()
+  for (const p of active.pages) {
+    if (!files.has(p.file)) files.set(p.file, [])
+    files.get(p.file).push(p)
+  }
+  el('packingNote').hidden = !Object.keys(active.packing).length
+  if (!files.size) node(area,'p','No mapped app pages in these launches.')
+  const segments = Math.max(12,Math.min(64,Math.floor(area.clientWidth/15)))
+  for (const [file,pages] of files) {
+    const size = extent.get(file)
+    const image = node(area,'div',undefined,'image')
+    const label = node(image,'div',undefined,'row')
+    node(label,'strong',file)
+    node(label,'small','p0 – p'+fmt(size-1)+' · '+fmt(pages.length)+' touched')
+    const strip = node(image,'div',undefined,'strip')
+    const bins = Array.from({length:Math.min(size,segments)}, () => [])
+    for (const p of pages) bins[Math.floor(p.page*bins.length/size)].push(p)
+    strip.style.gridTemplateColumns = 'repeat('+bins.length+',minmax(0,1fr))'
+    for (const bin of bins) {
+      if (!bin.length) { node(strip,'div'); continue }
+      const peak = bin.reduce((n,p) => Math.max(n,p.launches),0)
+      const main = bin.some(p => p.mainPageIns > 0)
+      const button = node(strip,'button',undefined,main ? 'urgent' : '')
+      button.style.setProperty('--shade','hsl(169 69% '+(84-58*peak/active.ids.length)+'%)')
+      const indices = bin.map(p => p.page).sort((a,b) => a-b)
+      button.title = file+' · p'+indices[0]+(bin.length > 1 ? ' – p'+indices.at(-1) : '')+
+        ' · '+bin.length+' touched · peak '+peak+'/'+active.ids.length+' launches'+(main ? ' · main thread read' : '')
+      button.setAttribute('aria-label',button.title)
+      button.onclick = () => inspect(bin)
+    }
+    const fit = active.packing[file]
+    if (fit) node(image,'small',fmt(fit.sampledBytes)+' matched bytes on '+fit.sampledPages+
+      (fit.sampledPages===1 ? ' page' : ' pages')+' · Ideal fit in '+fit.minimumPages+(fit.minimumPages===1 ? ' page' : ' pages'))
+  }
+}
 function sampleLabel(p) {
   if (p?.evidence.sampled.length) return 'Sampled · '+p.evidence.sampled[0].name
   return p?.names.length ? 'On page · '+p.names[0] : 'Unresolved code'
@@ -180,6 +245,7 @@ function layout() {
     button.setAttribute('aria-pressed',active === side)
     button.onclick = () => { active = side; layout() }
   }
+  fileMap()
   const area = el('jumps')
   area.replaceChildren()
   if (!active.jumps.length) node(area,'p','No jumps between separated code regions were observed.')
@@ -199,14 +265,15 @@ function layout() {
     const right = node(button,'div')
     node(right,'b',bytes(j.distanceBytes))
     node(right,'span',fmt(j.intervalMs)+' ms apart','meta')
-    button.onclick = () => { reset(j); el('pages').scrollIntoView() }
+    button.onclick = () => inspect([j.from,j.to].map(i => index.get(j.file+'/'+i)))
   }
   reset()
 }
-function reset(j) {
+function reset(pages) {
   el('search').value = ''
   el('samples').checked = false
-  pair = j
+  el('mainReads').checked = false
+  selection = pages
   pageLimit = 40
   showPages()
 }
@@ -214,6 +281,9 @@ function detailsFor(row,p) {
   if (row.dataset.rendered) return
   row.dataset.rendered = 'true'
   const {sampled,sampledBytes} = p.evidence
+  node(row,'p','File offset '+fmt(p.page*pageSize)+' B · '+fmt(p.pageIns)+(platform==='ios' ? ' page-ins' : ' major faults')+
+    ' across launches'+(p.mainPageIns == null ? '' : ' · '+fmt(p.mainPageIns)+' on main thread')+
+    (p.mainVmMs == null ? '' : ' · '+fmt(p.mainVmMs)+' ms main thread VM time'))
   if (sampled.length) {
     const box = node(row,'div',undefined,'evidence')
     node(box,'strong','CPU samples on this page')
@@ -240,7 +310,8 @@ function showPages() {
   area.replaceChildren()
   const query = el('search').value.trim().toLowerCase()
   const list = active.pages.filter(p => {
-    if (pair && !(p.file === pair.file && [pair.from,pair.to].includes(p.page))) return false
+    if (selection && !selection.has(p)) return false
+    if (el('mainReads').checked && !p.mainPageIns) return false
     if (el('samples').checked && !p.evidence.sampled.length) return false
     return !query || (p.file+' p'+p.page).toLowerCase().includes(query) ||
       p.names.some(n => n.toLowerCase().includes(query)) ||
@@ -256,13 +327,16 @@ function showPages() {
     node(heading,'span',p.launches+' / '+active.ids.length+' runs')
     node(heading,'span',fmt(p.firstMs)+' ms')
     const n = p.evidence.sampled.length
-    node(heading,'span',n ? n+' sampled' : p.names.length+' named',n ? 'tag' : 'meta')
+    const matched = p.evidence.sampledBytes
+    const sparse = matched > 0 && matched < pageSize/4
+    node(heading,'span',sparse ? fmt(100*matched/pageSize)+'% matched' : n ? n+' sampled' : p.names.length+' named',
+      sparse ? 'tag sparse' : n ? 'tag' : 'meta')
     row.ontoggle = () => { if (row.open) detailsFor(row,p) }
-    if (pair) row.open = true
+    if (selection && selection.size <= 2) row.open = true
   }
   if (list.length > pageLimit) node(area,'button','Show more pages').onclick = () => { pageLimit += 40; showPages() }
 }
-el('search').oninput = el('samples').onchange = () => { pair = null; pageLimit = 40; showPages() }
+el('search').oninput = el('samples').onchange = el('mainReads').onchange = () => { selection = null; pageLimit = 40; showPages() }
 el('clear').onclick = () => reset()
 layout()
 </script>

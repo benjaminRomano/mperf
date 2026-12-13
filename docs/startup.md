@@ -63,6 +63,17 @@ code pages in the same file that recur across launches. Check how soon the app t
 For example, first touches of pages 6 and 1 on a 16 KiB device are 80 KiB apart. That distance describes
 file layout. It tells you neither how many bytes the device read nor how long the app waited.
 
+In **File layout**, each strip spans page zero through the highest page observed for that file across
+the displayed builds. Darker segments show the largest launch count for any page in that segment.
+Orange marks main-thread major faults on Android or main-thread file-backed page-ins on iOS. Select
+a segment to see its page offsets and code. Android scheduler I/O wait covers the whole startup
+window. On iOS the page duration measures time spent in the VM operation.
+
+Amber page tags indicate that matched methods cover less than a quarter of a page. The ideal fit
+rounds the union of measured method bytes up to whole pages separately for each file. It excludes
+unmatched code and unknown sizes, including Mach-O symbols with only a start address. Use this
+estimate to pick files to investigate. It cannot predict how many reads or milliseconds you can save.
+
 Open `session/run-01/report.html` to inspect the original faults, their stacks and the code sharing each
 page. Each `run-XX/` has its own report and portable `capture.json`. Check capture health and cache state
 before acting on a pattern. A CPU sample matched to a method in the same launch supports investigating it.
